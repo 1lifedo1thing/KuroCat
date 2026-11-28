@@ -2,7 +2,57 @@ import Foundation
 import CoreGraphics
 import AppKit
 
+// MARK: - UI Language
+
+/// UI language. Raw values are persisted in UserDefaults ("KuroCat.Language").
+enum AppLanguage: String, CaseIterable {
+    case zh, en, ru
+}
+
+/// Returns the UI string for the current language. Proper nouns (KuroCat, OBS) stay as-is.
+func L(_ zh: String, _ en: String, _ ru: String) -> String {
+    switch CatSettings.shared.appLanguage {
+    case .zh: return zh
+    case .en: return en
+    case .ru: return ru
+    }
+}
+
 // MARK: - Themes & Settings
+
+extension KeyboardTheme {
+    var localizedName: String {
+        switch self {
+        case .classicMilk: return L(rawValue, "Classic Milk White", "Классическая молочно-белая")
+        case .midnightHacker: return L(rawValue, "Midnight Hacker Black", "Чёрная «Полночный хакер»")
+        case .retroCream: return L(rawValue, "Retro Cream Gray", "Ретро кремово-серая")
+        }
+    }
+}
+
+extension CatCoatTheme {
+    var localizedName: String {
+        switch self {
+        case .classicBlack: return L(rawValue, "Classic Black Cat", "Классический чёрный кот")
+        case .siamese: return L(rawValue, "Siamese Cat", "Сиамский кот")
+        case .shorthair: return L(rawValue, "Silver Tabby Shorthair", "Серебристый табби с белым")
+        case .orangeWhite: return L(rawValue, "Orange & White Cat", "Рыже-белый кот")
+        }
+    }
+}
+
+extension EyeColorTheme {
+    var localizedName: String {
+        switch self {
+        case .neonChartreuse: return L(rawValue, "Neon Chartreuse", "Неоновый шартрёз")
+        case .siameseBlue: return L(rawValue, "Siamese Ice Blue", "Сиамский ледяной голубой")
+        case .warmAmber: return L(rawValue, "Warm Amber", "Тёплый янтарь")
+        case .iceCyan: return L(rawValue, "Ice Cyan", "Ледяной циан")
+        case .softAmber: return L(rawValue, "Soft Amber", "Мягкий янтарь")
+        case .referenceHazel: return L(rawValue, "Golden Hazel", "Золотисто-ореховый")
+        }
+    }
+}
 
 enum KeyboardTheme: String, CaseIterable {
     case classicMilk = "经典奶白暖黄 (原版)"
@@ -144,11 +194,12 @@ final class CatSettings {
     var enableDragAnimation: Bool {
         didSet { UserDefaults.standard.set(enableDragAnimation, forKey: "KuroCat.EnableDragAnimation") }
     }
-    /// "zh" or "en"
+    /// "zh", "en" or "ru" (see AppLanguage)
     var language: String {
         didSet { UserDefaults.standard.set(language, forKey: "KuroCat.Language") }
     }
-    var isEnglish: Bool { language == "en" }
+    var appLanguage: AppLanguage { AppLanguage(rawValue: language) ?? .zh }
+    var isEnglish: Bool { appLanguage == .en }
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
     var petInteraction: Bool {
@@ -683,8 +734,7 @@ final class CatPhysics {
             pupilScale.target = 1.12
             earTwitch.velocity -= 2.2
             if CatSettings.shared.showMouseBadges {
-                let en = CatSettings.shared.isEnglish
-                let label = button == 0 ? (en ? "LMB" : "左键") : (button == 1 ? (en ? "RMB" : "右键") : (en ? "MMB" : "中键"))
+                let label = button == 0 ? L("左键", "LMB", "ЛКМ") : (button == 1 ? L("右键", "RMB", "ПКМ") : L("中键", "MMB", "СКМ"))
                 let pt = CGPoint(
                     x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
                     y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y - 6
@@ -1697,6 +1747,20 @@ struct SkinPalette: Hashable {
     var outline: SkinColor?, points: SkinColor?, pointsMid: SkinColor?
 }
 
+extension SkinSpec {
+    /// Name shown in the UI. Built-in coats are translated; imported skins keep their author-given name.
+    var localizedName: String {
+        guard builtIn else { return name }
+        switch id {
+        case "builtin:0": return L(name, "Classic Black Cat", "Классический чёрный кот")
+        case "builtin:1": return L(name, "Siamese Cat", "Сиамский кот")
+        case "builtin:2": return L(name, "Silver Tabby Shorthair", "Серебристый табби с белым")
+        case "builtin:3": return L(name, "Orange & White Cat", "Рыже-белый кот")
+        default: return name
+        }
+    }
+}
+
 struct SkinError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -1841,34 +1905,34 @@ struct SkinSpec {
 
     static func load(contentsOf url: URL) throws -> SkinSpec {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > maxFileBytes { throw SkinError(message: "皮肤文件超过 2 MB 上限") }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
+        if let size = attrs?[.size] as? NSNumber, size.intValue > maxFileBytes { throw SkinError(message: L("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ")) }
+        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: L("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл")) }
         return try parse(data)
     }
 
     static func parse(_ data: Data) throws -> SkinSpec {
         func fail(_ message: String) -> SkinError { SkinError(message: message) }
-        if data.count > maxFileBytes { throw fail("皮肤文件超过 2 MB 上限") }
-        if data.isEmpty { throw fail("皮肤文件是空的") }
+        if data.count > maxFileBytes { throw fail(L("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ")) }
+        if data.isEmpty { throw fail(L("皮肤文件是空的", "The skin file is empty", "Файл скина пустой")) }
         let rootAny: Any
         do { rootAny = try JSONSerialization.jsonObject(with: data, options: []) }
-        catch { throw fail("不是有效的 JSON（请检查逗号、引号和括号）") }
-        guard let root = rootAny as? [String: Any] else { throw fail("皮肤文件最外层必须是 JSON 对象 { … }") }
+        catch { throw fail(L("不是有效的 JSON（请检查逗号、引号和括号）", "Not valid JSON (check commas, quotes and brackets)", "Некорректный JSON (проверьте запятые, кавычки и скобки)")) }
+        guard let root = rootAny as? [String: Any] else { throw fail(L("皮肤文件最外层必须是 JSON 对象 { … }", "The top level of a skin file must be a JSON object { … }", "Верхний уровень файла скина должен быть JSON-объектом { … }")) }
 
         func isBool(_ v: Any) -> Bool { (v as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false }
         func numberValue(_ v: Any) -> Double? { isBool(v) ? nil : (v as? NSNumber)?.doubleValue }
         func isNull(_ v: Any?) -> Bool { v == nil || v is NSNull }
         func number(_ v: Any?, _ field: String, _ lo: Double, _ hi: Double, _ def: CGFloat) throws -> CGFloat {
             if isNull(v) { return def }
-            guard let n = numberValue(v!), n.isFinite else { throw fail("\(field) 必须是数字") }
+            guard let n = numberValue(v!), n.isFinite else { throw fail(L("\(field) 必须是数字", "\(field) must be a number", "\(field) должно быть числом")) }
             return CGFloat(min(hi, max(lo, n)))
         }
         func color(_ v: Any?, _ field: String) throws -> SkinColor? {
             if isNull(v) { return nil }
-            guard let s = v as? String else { throw fail("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串") }
+            guard let s = v as? String else { throw fail(L("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串", "\(field) must be a \"#RRGGBB\" or \"#RRGGBBAA\" color string", "\(field) должно быть строкой цвета \"#RRGGBB\" или \"#RRGGBBAA\"")) }
             let chars = Array(s.utf8)
             guard (chars.count == 7 || chars.count == 9), chars[0] == UInt8(ascii: "#") else {
-                throw fail("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 \"\(String(s.prefix(16)))\"")
+                throw fail(L("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 \"\(String(s.prefix(16)))\"", "\(field) color must be #RRGGBB or #RRGGBBAA, got \"\(String(s.prefix(16)))\"", "Цвет \(field) должен быть в формате #RRGGBB или #RRGGBBAA, а сейчас \"\(String(s.prefix(16)))\""))
             }
             var vals: [Int] = [0, 0, 0, 255]
             for i in 1..<chars.count {
@@ -1878,7 +1942,7 @@ struct SkinSpec {
                 case UInt8(ascii: "0")...UInt8(ascii: "9"): d = Int(c) - 48
                 case UInt8(ascii: "a")...UInt8(ascii: "f"): d = Int(c) - 87
                 case UInt8(ascii: "A")...UInt8(ascii: "F"): d = Int(c) - 55
-                default: throw fail("\(field) 颜色里有非十六进制字符：\"\(s)\"")
+                default: throw fail(L("\(field) 颜色里有非十六进制字符：\"\(s)\"", "\(field) color has non-hex characters: \"\(s)\"", "В цвете \(field) есть не шестнадцатеричные символы: \"\(s)\""))
                 }
                 let k = (i - 1) / 2
                 if (i - 1) % 2 == 0 { vals[k] = 0 }
@@ -1889,7 +1953,7 @@ struct SkinSpec {
         /// Returns nil for unrecognized future space names so newer Workshop skins remain forward-compatible.
         func space(_ v: Any?, _ field: String) throws -> SkinSpace? {
             guard let s = v as? String, !s.isEmpty else {
-                throw fail("\(field) 缺失：必须是 head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg 之一")
+                throw fail(L("\(field) 缺失：必须是 head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg 之一", "\(field) is missing: must be one of head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg", "\(field) не указано: должно быть одним из head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg"))
             }
             return SkinSpace(rawValue: s)
         }
@@ -1898,31 +1962,31 @@ struct SkinSpec {
             return String(String.UnicodeScalarView(t.prefix(maxChars)))
         }
 
-        guard let ver = root["formatVersion"] else { throw fail("缺少 formatVersion，这不是 KuroCat 皮肤文件") }
-        guard let vn = numberValue(ver), vn == vn.rounded() else { throw fail("formatVersion 必须是整数") }
-        if vn > Double(formatVersion) { throw fail("这个皮肤使用了更新的格式（formatVersion \(Int(vn))），请先升级 KuroCat") }
-        if vn < 1 { throw fail("formatVersion 无效") }
+        guard let ver = root["formatVersion"] else { throw fail(L("缺少 formatVersion，这不是 KuroCat 皮肤文件", "formatVersion is missing; this is not a KuroCat skin file", "Нет formatVersion — это не файл скина KuroCat")) }
+        guard let vn = numberValue(ver), vn == vn.rounded() else { throw fail(L("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом")) }
+        if vn > Double(formatVersion) { throw fail(L("这个皮肤使用了更新的格式（formatVersion \(Int(vn))），请先升级 KuroCat", "This skin uses a newer format (formatVersion \(Int(vn))). Please update KuroCat first", "Скин использует более новый формат (formatVersion \(Int(vn))). Сначала обновите KuroCat")) }
+        if vn < 1 { throw fail(L("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion")) }
         if let minApp = root["minAppVersion"] {
             guard let v = minApp as? String, v.count <= 16,
                   v.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil
-            else { throw fail("minAppVersion 必须是形如 \"1.5.3\" 的版本号") }
+            else { throw fail(L("minAppVersion 必须是形如 \"1.5.3\" 的版本号", "minAppVersion must be a version number like \"1.5.3\"", "minAppVersion должно быть номером версии вида \"1.5.3\"")) }
             // Unset in tests and other bundles without a version: skip the check there.
             if let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, compareVersions(v, app) > 0 {
-                throw fail("这个皮肤需要 KuroCat \(v) 或更新版本（当前 \(app)），请先升级 KuroCat")
+                throw fail(L("这个皮肤需要 KuroCat \(v) 或更新版本（当前 \(app)），请先升级 KuroCat", "This skin needs KuroCat \(v) or newer (you have \(app)). Please update KuroCat first", "Для этого скина нужен KuroCat \(v) или новее (у вас \(app)). Сначала обновите KuroCat"))
             }
         }
 
         var spec = SkinSpec()
-        guard let name = root["name"] as? String else { throw fail("缺少皮肤名称 name") }
+        guard let name = root["name"] as? String else { throw fail(L("缺少皮肤名称 name", "The skin name (name) is missing", "Не указано название скина (name)")) }
         spec.name = trimmed(name, 40)
-        if spec.name.isEmpty { throw fail("皮肤名称 name 不能为空") }
+        if spec.name.isEmpty { throw fail(L("皮肤名称 name 不能为空", "The skin name (name) can't be empty", "Название скина (name) не может быть пустым")) }
         if let author = root["author"], !isNull(author) {
-            guard let a = author as? String else { throw fail("author 必须是字符串") }
+            guard let a = author as? String else { throw fail(L("author 必须是字符串", "author must be a string", "author должно быть строкой")) }
             spec.author = trimmed(a, 40)
         }
 
         // Palette
-        guard let pal = root["palette"] as? [String: Any] else { throw fail("缺少调色板 palette") }
+        guard let pal = root["palette"] as? [String: Any] else { throw fail(L("缺少调色板 palette", "The palette is missing", "Нет палитры (palette)")) }
         func pc(_ key: String) throws -> SkinColor? { try color(pal[key], "palette.\(key)") }
         let body = try pc("body"), headBody = try pc("headBody"), bodyShade = try pc("bodyShade"), belly = try pc("belly"), legs = try pc("legs")
         let paws = try pc("paws"), pawPads = try pc("pawPads"), earOuter = try pc("earOuter"), earInner = try pc("earInner")
@@ -1933,7 +1997,7 @@ struct SkinSpec {
         let tail = try pc("tail")
         let tailTip = try pc("tailTip"), stripes = try pc("stripes"), whiskers = try pc("whiskers"), crease = try pc("crease")
         let outline = try pc("outline"), points = try pc("points"), pointsMid = try pc("pointsMid")
-        guard let bodyColor = body else { throw fail("调色板缺少主体颜色 palette.body") }
+        guard let bodyColor = body else { throw fail(L("调色板缺少主体颜色 palette.body", "The palette is missing the main color palette.body", "В палитре нет основного цвета palette.body")) }
         var p = SkinPalette()
         p.body = bodyColor; p.headBody = headBody; p.bodyShade = bodyShade; p.belly = belly
         p.legs = legs ?? bodyColor
@@ -1955,9 +2019,9 @@ struct SkinSpec {
 
         // Shape
         if let shAny = root["shape"], !isNull(shAny) {
-            guard let sh = shAny as? [String: Any] else { throw fail("shape 必须是对象") }
+            guard let sh = shAny as? [String: Any] else { throw fail(L("shape 必须是对象", "shape must be an object", "shape должно быть объектом")) }
             if let b = sh["build"], !isNull(b) {
-                guard let bs = b as? String, let build = SkinBuild(rawValue: bs) else { throw fail("shape.build 必须是 \"standard\" 或 \"sleek\"") }
+                guard let bs = b as? String, let build = SkinBuild(rawValue: bs) else { throw fail(L("shape.build 必须是 \"standard\" 或 \"sleek\"", "shape.build must be \"standard\" or \"sleek\"", "shape.build должно быть \"standard\" или \"sleek\"")) }
                 spec.shape.build = build
             }
             spec.shape.bodyWidth = try number(sh["bodyWidth"], "shape.bodyWidth", 0.85, 1.35, 1)
@@ -1994,12 +2058,12 @@ struct SkinSpec {
             }
         }
         if let hs = root["headSurface"], !isNull(hs) {
-            guard let hss = hs as? String, let surface = SkinHeadSurface(rawValue: hss) else { throw fail("headSurface 必须是 \"dome\" 或 \"plane\"") }
+            guard let hss = hs as? String, let surface = SkinHeadSurface(rawValue: hss) else { throw fail(L("headSurface 必须是 \"dome\" 或 \"plane\"", "headSurface must be \"dome\" or \"plane\"", "headSurface должно быть \"dome\" или \"plane\"")) }
             spec.headSurface = surface
         }
 
         if let il = root["idleLegs"], !isNull(il) {
-            guard let ils = il as? String, ils == "legs" || ils == "chest" else { throw fail("idleLegs 必须是 \"legs\" 或 \"chest\"") }
+            guard let ils = il as? String, ils == "legs" || ils == "chest" else { throw fail(L("idleLegs 必须是 \"legs\" 或 \"chest\"", "idleLegs must be \"legs\" or \"chest\"", "idleLegs должно быть \"legs\" или \"chest\"")) }
             spec.idleLegsTinted = ils == "legs"
         }
         if let rs = root["renderStyle"] as? String, let style = SkinRenderStyle(rawValue: rs) {
@@ -2011,22 +2075,22 @@ struct SkinSpec {
 
         // Regions (pen-tool curve areas)
         if let regsAny = root["regions"], !isNull(regsAny) {
-            guard let regs = regsAny as? [Any] else { throw fail("regions 必须是数组") }
-            if regs.count > 64 { throw fail("regions 最多 64 个分区") }
+            guard let regs = regsAny as? [Any] else { throw fail(L("regions 必须是数组", "regions must be an array", "regions должно быть массивом")) }
+            if regs.count > 64 { throw fail(L("regions 最多 64 个分区", "regions can have at most 64 entries", "В regions не больше 64 областей")) }
             for (i, rAny) in regs.enumerated() {
                 let f = "regions[\(i)]"
-                guard let r = rAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
+                guard let r = rAny as? [String: Any] else { throw fail(L("\(f) 必须是对象", "\(f) must be an object", "\(f) должно быть объектом")) }
                 guard let sp = try space(r["space"], "\(f).space") else { continue }
-                guard let parsedFill = try color(r["fill"], "\(f).fill") else { throw fail("\(f).fill 缺失") }
+                guard let parsedFill = try color(r["fill"], "\(f).fill") else { throw fail(L("\(f).fill 缺失", "\(f).fill is missing", "Не указано \(f).fill")) }
                 var fill = parsedFill
                 fill.a *= try number(r["alpha"], "\(f).alpha", 0, 1, 1)
-                guard let anchorsAny = r["anchors"] as? [Any] else { throw fail("\(f).anchors 必须是锚点数组") }
-                if anchorsAny.count < 2 || anchorsAny.count > 128 { throw fail("\(f).anchors 需要 2–128 个锚点") }
+                guard let anchorsAny = r["anchors"] as? [Any] else { throw fail(L("\(f).anchors 必须是锚点数组", "\(f).anchors must be an array of anchor points", "\(f).anchors должно быть массивом опорных точек")) }
+                if anchorsAny.count < 2 || anchorsAny.count > 128 { throw fail(L("\(f).anchors 需要 2–128 个锚点", "\(f).anchors needs 2–128 anchor points", "В \(f).anchors нужно от 2 до 128 опорных точек")) }
                 var anchors: [SkinBezierAnchor] = []
                 for (k, aAny) in anchorsAny.enumerated() {
                     let af = "\(f).anchors[\(k)]"
-                    guard let a = aAny as? [String: Any] else { throw fail("\(af) 必须是 {x, y, inX, inY, outX, outY} 对象") }
-                    if isNull(a["x"]) || isNull(a["y"]) { throw fail("\(af) 缺少 x / y") }
+                    guard let a = aAny as? [String: Any] else { throw fail(L("\(af) 必须是 {x, y, inX, inY, outX, outY} 对象", "\(af) must be an {x, y, inX, inY, outX, outY} object", "\(af) должно быть объектом {x, y, inX, inY, outX, outY}")) }
+                    if isNull(a["x"]) || isNull(a["y"]) { throw fail(L("\(af) 缺少 x / y", "\(af) is missing x / y", "В \(af) нет x / y")) }
                     let x = try number(a["x"], "\(af).x", -400, 400, 0)
                     let y = try number(a["y"], "\(af).y", -400, 400, 0)
                     let inX = try number(a["inX"], "\(af).inX", -400, 400, x)
@@ -2050,26 +2114,26 @@ struct SkinSpec {
 
         // Marks (polygons / strokes, same model as the built-in CoatMark artwork)
         if let marksAny = root["marks"], !isNull(marksAny) {
-            guard let marks = marksAny as? [Any] else { throw fail("marks 必须是数组") }
-            if marks.count > maxMarks { throw fail("marks 最多 \(maxMarks) 条") }
+            guard let marks = marksAny as? [Any] else { throw fail(L("marks 必须是数组", "marks must be an array", "marks должно быть массивом")) }
+            if marks.count > maxMarks { throw fail(L("marks 最多 \(maxMarks) 条", "marks can have at most \(maxMarks) entries", "В marks не больше \(maxMarks) элементов")) }
             for (i, mAny) in marks.enumerated() {
                 let f = "marks[\(i)]"
-                guard let m = mAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
+                guard let m = mAny as? [String: Any] else { throw fail(L("\(f) 必须是对象", "\(f) must be an object", "\(f) должно быть объектом")) }
                 guard let sp = try space(m["space"], "\(f).space") else { continue }
-                guard let kind = m["kind"] as? String, kind == "polygon" || kind == "stroke" else { throw fail("\(f).kind 必须是 \"polygon\" 或 \"stroke\"") }
+                guard let kind = m["kind"] as? String, kind == "polygon" || kind == "stroke" else { throw fail(L("\(f).kind 必须是 \"polygon\" 或 \"stroke\"", "\(f).kind must be \"polygon\" or \"stroke\"", "\(f).kind должно быть \"polygon\" или \"stroke\"")) }
                 let stroke = kind == "stroke"
                 let parsedColor = try color(m["color"], "\(f).color")
-                guard var c = parsedColor ?? p.stripes else { throw fail("\(f).color 缺失，且调色板没有 stripes 可作默认色") }
+                guard var c = parsedColor ?? p.stripes else { throw fail(L("\(f).color 缺失，且调色板没有 stripes 可作默认色", "\(f).color is missing and the palette has no stripes color to use as a default", "Не указано \(f).color, а в палитре нет stripes для цвета по умолчанию")) }
                 c.a *= try number(m["alpha"], "\(f).alpha", 0, 1, 1)
                 var width: CGFloat = 0
                 if stroke { width = try number(m["width"], "\(f).width", 0.2, 24, 2) }
-                guard let ptsAny = m["points"] as? [Any] else { throw fail("\(f).points 必须是 [[x, y], …] 数组") }
+                guard let ptsAny = m["points"] as? [Any] else { throw fail(L("\(f).points 必须是 [[x, y], …] 数组", "\(f).points must be an [[x, y], …] array", "\(f).points должно быть массивом [[x, y], …]")) }
                 let minPts = stroke ? 2 : 3
-                if ptsAny.count < minPts || ptsAny.count > 512 { throw fail("\(f).points 需要 \(minPts)–512 个点") }
+                if ptsAny.count < minPts || ptsAny.count > 512 { throw fail(L("\(f).points 需要 \(minPts)–512 个点", "\(f).points needs \(minPts)–512 points", "В \(f).points нужно от \(minPts) до 512 точек")) }
                 var pts: [CGPoint] = []
                 for (k, ptAny) in ptsAny.enumerated() {
                     guard let pair = ptAny as? [Any], pair.count == 2, let x = numberValue(pair[0]), let y = numberValue(pair[1]), x.isFinite, y.isFinite else {
-                        throw fail("\(f).points[\(k)] 必须是 [x, y]")
+                        throw fail(L("\(f).points[\(k)] 必须是 [x, y]", "\(f).points[\(k)] must be [x, y]", "\(f).points[\(k)] должно быть [x, y]"))
                     }
                     pts.append(CGPoint(x: min(400, max(-400, x)), y: min(400, max(-400, y))))
                 }
@@ -2082,21 +2146,21 @@ struct SkinSpec {
 
         // Decorations (anchored PNG stickers)
         if let decosAny = root["decorations"], !isNull(decosAny) {
-            guard let decos = decosAny as? [Any] else { throw fail("decorations 必须是数组") }
-            if decos.count > 8 { throw fail("decorations 最多 8 个贴纸") }
+            guard let decos = decosAny as? [Any] else { throw fail(L("decorations 必须是数组", "decorations must be an array", "decorations должно быть массивом")) }
+            if decos.count > 8 { throw fail(L("decorations 最多 8 个贴纸", "decorations can have at most 8 stickers", "В decorations не больше 8 стикеров")) }
             for (i, dAny) in decos.enumerated() {
                 let f = "decorations[\(i)]"
-                guard let d = dAny as? [String: Any] else { throw fail("\(f) 必须是对象") }
-                guard let b64 = d["png"] as? String, let png = decodeBase64PNG(b64) else { throw fail("\(f).png 必须是 base64 编码的 PNG") }
-                if png.count > 1024 * 1024 { throw fail("\(f).png 超过 1 MB") }
+                guard let d = dAny as? [String: Any] else { throw fail(L("\(f) 必须是对象", "\(f) must be an object", "\(f) должно быть объектом")) }
+                guard let b64 = d["png"] as? String, let png = decodeBase64PNG(b64) else { throw fail(L("\(f).png 必须是 base64 编码的 PNG", "\(f).png must be a base64-encoded PNG", "\(f).png должно быть PNG в кодировке base64")) }
+                if png.count > 1024 * 1024 { throw fail(L("\(f).png 超过 1 MB", "\(f).png is larger than 1 MB", "\(f).png больше 1 МБ")) }
                 guard let size = pngSize(png), size.0 <= 1024, size.1 <= 1024,
                       let provider = CGDataProvider(data: png as CFData),
                       let rawImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
-                    throw fail("\(f).png 不是有效的 PNG（或尺寸超过 1024×1024）")
+                    throw fail(L("\(f).png 不是有效的 PNG（或尺寸超过 1024×1024）", "\(f).png is not a valid PNG (or is larger than 1024×1024)", "\(f).png — некорректный PNG (или больше 1024×1024)"))
                 }
                 let image = predecodeCGImage(rawImage)
                 guard let anchorName = d["anchor"] as? String, !anchorName.isEmpty else {
-                    throw fail("\(f).anchor 必须是 headTop / face / neck / tailTip 之一")
+                    throw fail(L("\(f).anchor 必须是 headTop / face / neck / tailTip 之一", "\(f).anchor must be one of headTop / face / neck / tailTip", "\(f).anchor должно быть одним из headTop / face / neck / tailTip"))
                 }
                 guard let anchor = SkinAnchorPoint(rawValue: anchorName) else { continue }
                 let offsetX = try number(d["offsetX"], "\(f).offsetX", -120, 120, 0)
@@ -2110,7 +2174,7 @@ struct SkinSpec {
 
         // Per-part transparent pixel textures (1.6.0+)
         if let ptAny = root["partTextures"], !isNull(ptAny) {
-            guard let ptDict = ptAny as? [String: Any] else { throw fail("partTextures 必须是对象") }
+            guard let ptDict = ptAny as? [String: Any] else { throw fail(L("partTextures 必须是对象", "partTextures must be an object", "partTextures должно быть объектом")) }
             let validKeys = [
                 "head", "body", "leftEar", "rightEar", "leftArm", "rightArm", "hindLeg", "tail",
                 "leftIris", "rightIris", "leftHindPaw", "rightHindPaw"
@@ -2118,24 +2182,24 @@ struct SkinSpec {
             for k in validKeys {
                 guard let val = ptDict[k], !isNull(val) else { continue }
                 let f = "partTextures.\(k)"
-                guard let b64 = val as? String else { throw fail("\(f) 必须是 base64 编码的 PNG") }
+                guard let b64 = val as? String else { throw fail(L("\(f) 必须是 base64 编码的 PNG", "\(f) must be a base64-encoded PNG", "\(f) должно быть PNG в кодировке base64")) }
                 if b64.isEmpty { continue }
-                guard let png = decodeBase64PNG(b64) else { throw fail("\(f) 必须是 base64 编码的 PNG") }
-                if png.count > 512 * 1024 { throw fail("\(f) 超过 512 KB") }
+                guard let png = decodeBase64PNG(b64) else { throw fail(L("\(f) 必须是 base64 编码的 PNG", "\(f) must be a base64-encoded PNG", "\(f) должно быть PNG в кодировке base64")) }
+                if png.count > 512 * 1024 { throw fail(L("\(f) 超过 512 KB", "\(f) is larger than 512 KB", "\(f) больше 512 КБ")) }
                 guard let size = pngSize(png), size.0 >= 1, size.1 >= 1, size.0 <= 512, size.1 <= 512,
                       let provider = CGDataProvider(data: png as CFData),
                       let rawImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
                       let decoded = predecodePartTexture(rawImage, pngBytes: png) else {
-                    throw fail("\(f) 不是有效的 PNG（或尺寸超过 512×512）")
+                    throw fail(L("\(f) 不是有效的 PNG（或尺寸超过 512×512）", "\(f) is not a valid PNG (or is larger than 512×512)", "\(f) — некорректный PNG (или больше 512×512)"))
                 }
                 spec.partTextures[k] = decoded
             }
         }
         if let ptoAny = root["partTextureOptions"], !isNull(ptoAny) {
-            guard let pto = ptoAny as? [String: Any] else { throw fail("partTextureOptions 必须是对象") }
+            guard let pto = ptoAny as? [String: Any] else { throw fail(L("partTextureOptions 必须是对象", "partTextureOptions must be an object", "partTextureOptions должно быть объектом")) }
             func optBool(_ key: String) throws -> Bool {
                 guard let v = pto[key], !isNull(v) else { return false }
-                guard isBool(v), let b = v as? Bool else { throw fail("partTextureOptions.\(key) 必须是布尔值") }
+                guard isBool(v), let b = v as? Bool else { throw fail(L("partTextureOptions.\(key) 必须是布尔值", "partTextureOptions.\(key) must be a boolean", "partTextureOptions.\(key) должно быть логическим значением")) }
                 return b
             }
             spec.partTextureOptions.hideDefaultPupil = try optBool("hideDefaultPupil")
@@ -2145,7 +2209,7 @@ struct SkinSpec {
 
         if let prev = root["preview"], !isNull(prev) {
             guard let s = prev as? String, let png = decodeBase64PNG(s), pngSize(png) != nil, png.count <= 512 * 1024 else {
-                throw fail("preview 必须是不超过 512 KB 的 base64 PNG")
+                throw fail(L("preview 必须是不超过 512 KB 的 base64 PNG", "preview must be a base64 PNG no larger than 512 KB", "preview должно быть PNG в base64 не больше 512 КБ"))
             }
             spec.preview = png
         }
@@ -2253,14 +2317,14 @@ final class SkinLibrary {
     /// Validates `url`, copies it into the skins folder and returns the new skin's id.
     func importFile(_ url: URL) throws -> String {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attrs?[.size] as? NSNumber, size.intValue > SkinSpec.maxFileBytes { throw SkinError(message: "皮肤文件超过 2 MB 上限") }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
+        if let size = attrs?[.size] as? NSNumber, size.intValue > SkinSpec.maxFileBytes { throw SkinError(message: L("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ")) }
+        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: L("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл")) }
         let spec = try SkinSpec.parse(data)
         do {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
             try data.write(to: Self.directory.appendingPathComponent("\(spec.id).kurocat"), options: .atomic)
         } catch {
-            throw SkinError(message: "保存皮肤失败：无法写入 \(Self.directory.path)")
+            throw SkinError(message: L("保存皮肤失败：无法写入 \(Self.directory.path)", "Couldn't save the skin: can't write to \(Self.directory.path)", "Не удалось сохранить скин: нет записи в \(Self.directory.path)"))
         }
         reload()
         return spec.id
@@ -2308,22 +2372,22 @@ final class SkinLibrary {
     /// removing the old file, and returning the new skin id.
     func rename(id: String, newName: String) throws -> String {
         guard id.count == 16, id.allSatisfy({ "0123456789abcdef".contains($0) }) else {
-            throw SkinError(message: "无效的皮肤 ID")
+            throw SkinError(message: L("无效的皮肤 ID", "Invalid skin ID", "Недопустимый ID скина"))
         }
         let cleanedScalars = newName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { $0.value >= 0x20 }
         let cleaned = String(String.UnicodeScalarView(cleanedScalars.prefix(40)))
-        if cleaned.isEmpty { throw SkinError(message: "皮肤名称不能为空") }
+        if cleaned.isEmpty { throw SkinError(message: L("皮肤名称不能为空", "The skin name can't be empty", "Название скина не может быть пустым")) }
 
         let oldURL = Self.directory.appendingPathComponent("\(id).kurocat")
         guard let data = try? Data(contentsOf: oldURL) else {
-            throw SkinError(message: "找不到原始皮肤文件")
+            throw SkinError(message: L("找不到原始皮肤文件", "Couldn't find the original skin file", "Не найден исходный файл скина"))
         }
         guard var obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] else {
-            throw SkinError(message: "皮肤 JSON 解析失败")
+            throw SkinError(message: L("皮肤 JSON 解析失败", "Couldn't parse the skin JSON", "Не удалось разобрать JSON скина"))
         }
         obj["name"] = cleaned
         guard let newData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]) else {
-            throw SkinError(message: "写入皮肤 JSON 失败")
+            throw SkinError(message: L("写入皮肤 JSON 失败", "Couldn't write the skin JSON", "Не удалось записать JSON скина"))
         }
         let newSpec = try SkinSpec.parse(newData)
         let newURL = Self.directory.appendingPathComponent("\(newSpec.id).kurocat")
@@ -2334,7 +2398,7 @@ final class SkinLibrary {
                 try? FileManager.default.removeItem(at: oldURL)
             }
         } catch {
-            throw SkinError(message: "保存重命名后的皮肤失败")
+            throw SkinError(message: L("保存重命名后的皮肤失败", "Couldn't save the renamed skin", "Не удалось сохранить переименованный скин"))
         }
         reload()
         return newSpec.id
@@ -2408,28 +2472,28 @@ struct KeyboardSkinSpec: Equatable {
     static func load(contentsOf url: URL) throws -> KeyboardSkinSpec {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         if let size = attrs?[.size] as? NSNumber, size.intValue > maxFileBytes {
-            throw SkinError(message: "键盘皮肤文件超过 256 KB 上限")
+            throw SkinError(message: L("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ"))
         }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个键盘皮肤文件") }
+        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: L("无法打开这个键盘皮肤文件", "Couldn't open this keyboard skin file", "Не удалось открыть файл скина клавиатуры")) }
         return try parse(data)
     }
 
     static func parse(_ data: Data) throws -> KeyboardSkinSpec {
         func fail(_ message: String) -> SkinError { SkinError(message: message) }
-        if data.count > maxFileBytes { throw fail("键盘皮肤文件超过 256 KB 上限") }
-        if data.isEmpty { throw fail("键盘皮肤文件是空的") }
+        if data.count > maxFileBytes { throw fail(L("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ")) }
+        if data.isEmpty { throw fail(L("键盘皮肤文件是空的", "The keyboard skin file is empty", "Файл скина клавиатуры пустой")) }
         let rootAny: Any
         do { rootAny = try JSONSerialization.jsonObject(with: data, options: []) }
-        catch { throw fail("不是有效的 JSON（请检查逗号、引号和括号）") }
-        guard let root = rootAny as? [String: Any] else { throw fail("键盘皮肤最外层必须是 JSON 对象 { … }") }
+        catch { throw fail(L("不是有效的 JSON（请检查逗号、引号和括号）", "Not valid JSON (check commas, quotes and brackets)", "Некорректный JSON (проверьте запятые, кавычки и скобки)")) }
+        guard let root = rootAny as? [String: Any] else { throw fail(L("键盘皮肤最外层必须是 JSON 对象 { … }", "The top level of a keyboard skin must be a JSON object { … }", "Верхний уровень скина клавиатуры должен быть JSON-объектом { … }")) }
 
         func isNull(_ v: Any?) -> Bool { v == nil || v is NSNull }
         func color(_ v: Any?, _ field: String) throws -> SkinColor? {
             if isNull(v) { return nil }
-            guard let s = v as? String else { throw fail("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串") }
+            guard let s = v as? String else { throw fail(L("\(field) 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串", "\(field) must be a \"#RRGGBB\" or \"#RRGGBBAA\" color string", "\(field) должно быть строкой цвета \"#RRGGBB\" или \"#RRGGBBAA\"")) }
             let chars = Array(s.utf8)
             guard (chars.count == 7 || chars.count == 9), chars[0] == UInt8(ascii: "#") else {
-                throw fail("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA")
+                throw fail(L("\(field) 颜色格式应为 #RRGGBB 或 #RRGGBBAA", "\(field) color must be #RRGGBB or #RRGGBBAA", "Цвет \(field) должен быть в формате #RRGGBB или #RRGGBBAA"))
             }
             var vals = [0, 0, 0, 255]
             for i in 1..<chars.count {
@@ -2439,7 +2503,7 @@ struct KeyboardSkinSpec: Equatable {
                 case UInt8(ascii: "0")...UInt8(ascii: "9"): d = Int(c) - 48
                 case UInt8(ascii: "a")...UInt8(ascii: "f"): d = Int(c) - 87
                 case UInt8(ascii: "A")...UInt8(ascii: "F"): d = Int(c) - 55
-                default: throw fail("\(field) 颜色里有非十六进制字符")
+                default: throw fail(L("\(field) 颜色里有非十六进制字符", "\(field) color has non-hex characters", "В цвете \(field) есть не шестнадцатеричные символы"))
                 }
                 let k = (i - 1) / 2
                 if (i - 1) % 2 == 0 { vals[k] = 0 }
@@ -2453,18 +2517,18 @@ struct KeyboardSkinSpec: Equatable {
         }
 
         if let ver = root["formatVersion"], !isNull(ver) {
-            guard let vn = (ver as? NSNumber)?.doubleValue, vn == vn.rounded() else { throw fail("formatVersion 必须是整数") }
-            if vn > Double(formatVersion) { throw fail("这个键盘皮肤使用了更新的格式，请先升级 KuroCat") }
-            if vn < 1 { throw fail("formatVersion 无效") }
+            guard let vn = (ver as? NSNumber)?.doubleValue, vn == vn.rounded() else { throw fail(L("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом")) }
+            if vn > Double(formatVersion) { throw fail(L("这个键盘皮肤使用了更新的格式，请先升级 KuroCat", "This keyboard skin uses a newer format. Please update KuroCat first", "Скин клавиатуры использует более новый формат. Сначала обновите KuroCat")) }
+            if vn < 1 { throw fail(L("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion")) }
         }
-        guard let nameRaw = root["name"] as? String else { throw fail("缺少键盘皮肤名称 name") }
+        guard let nameRaw = root["name"] as? String else { throw fail(L("缺少键盘皮肤名称 name", "The keyboard skin name (name) is missing", "Не указано название скина клавиатуры (name)")) }
         let name = trimmed(nameRaw, 40)
-        if name.isEmpty { throw fail("键盘皮肤名称 name 不能为空") }
+        if name.isEmpty { throw fail(L("键盘皮肤名称 name 不能为空", "The keyboard skin name (name) can't be empty", "Название скина клавиатуры (name) не может быть пустым")) }
         var author = ""
         if let aRaw = root["author"] as? String { author = trimmed(aRaw, 40) }
 
-        guard let cols = root["colors"] as? [String: Any] else { throw fail("缺少键盘配色对象 colors") }
-        guard let key = try color(cols["key"], "colors.key") else { throw fail("缺少键帽颜色 colors.key") }
+        guard let cols = root["colors"] as? [String: Any] else { throw fail(L("缺少键盘配色对象 colors", "The colors object is missing", "Нет объекта цветов (colors)")) }
+        guard let key = try color(cols["key"], "colors.key") else { throw fail(L("缺少键帽颜色 colors.key", "The keycap color colors.key is missing", "Не указан цвет клавиш colors.key")) }
         let deck = try color(cols["deck"], "colors.deck") ?? .rgba(0.14, 0.14, 0.16)
         let base = try color(cols["base"], "colors.base") ?? .rgba(deck.r * 0.72, deck.g * 0.72, deck.b * 0.72)
         let keyBorder = try color(cols["keyBorder"], "colors.keyBorder") ?? .rgba(deck.r, deck.g, deck.b, 0.78)
@@ -2524,15 +2588,15 @@ final class KeyboardSkinLibrary {
     func importFile(_ url: URL) throws -> String {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         if let size = attrs?[.size] as? NSNumber, size.intValue > KeyboardSkinSpec.maxFileBytes {
-            throw SkinError(message: "键盘皮肤文件超过 256 KB 上限")
+            throw SkinError(message: L("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ"))
         }
-        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: "无法打开这个文件") }
+        guard let data = try? Data(contentsOf: url) else { throw SkinError(message: L("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл")) }
         let spec = try KeyboardSkinSpec.parse(data)
         do {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
             try data.write(to: Self.directory.appendingPathComponent("\(spec.id).kurokb"), options: .atomic)
         } catch {
-            throw SkinError(message: "保存键盘皮肤失败：无法写入 \(Self.directory.path)")
+            throw SkinError(message: L("保存键盘皮肤失败：无法写入 \(Self.directory.path)", "Couldn't save the keyboard skin: can't write to \(Self.directory.path)", "Не удалось сохранить скин клавиатуры: нет записи в \(Self.directory.path)"))
         }
         reload()
         return spec.id
