@@ -38,6 +38,7 @@ using std::max;
 #include <mutex>
 #include <condition_variable>
 #include "KeyMap.hpp"
+#include "../../shared/UpdateVerify.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "CatRenderer.hpp"
@@ -68,8 +69,13 @@ constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray ow
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
 constexpr double FRAME_INTERVAL = 1.0 / 60.0;
-constexpr const wchar_t* UPDATE_PAGE_URL = L"https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
-constexpr const wchar_t* UPDATE_WIN_EXE_PATH = L"/downloads/KuroCat-Windows-x64.exe?sharecode=JVAABIVZ7L";
+// Release page shown when an update cannot be installed automatically. The in-app updater only
+// installs an exe whose SHA-256 matches the digest GitHub publishes for the release asset
+// (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
+constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/chanke17/KuroCat/releases/latest";
+constexpr const wchar_t* UPDATE_MIRROR_PAGE_URL = L"https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Windows-x64.exe";
+constexpr size_t UPDATE_MAX_DOWNLOAD_BYTES = 256u * 1024u * 1024u;
 constexpr UINT WM_TRAYICON = WM_APP + 1;
 constexpr UINT WM_WAKE_EXISTING = WM_APP + 2;
 constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
@@ -163,6 +169,9 @@ struct UpdateCheckResult {
     std::wstring notesZh;
     std::wstring notesEn;
     std::wstring notes;
+    std::string sha256;     // GitHub-published SHA-256 of UPDATE_ASSET_NAME; empty = notify only
+    std::string githubPath; // path on github.com
+    std::string mirrorPath; // path on the WorkBuddy mirror
 };
 
 struct UpdateDownloadResult {
@@ -294,6 +303,9 @@ struct AppState {
 
     std::wstring availableUpdateVersion;
     std::wstring availableUpdateUrl;
+    std::string availableUpdateSha256; // empty = no GitHub digest, open the download page instead of installing
+    std::string availableUpdateGithubPath;
+    std::string availableUpdateMirrorPath;
     bool isUpdating = false;
     bool isManualUpdateCheck = false;
     HWND updateWnd = nullptr;
@@ -760,11 +772,16 @@ std::string extractVersionFromHtml(const std::string& html) {
     return "";
 }
 
-std::string fetchWorkBuddyPath(HINTERNET hConnect, LPCWSTR path) {
+/// GET over HTTPS on an existing connection. Returns "" on any non-2xx status or when the body
+/// exceeds UPDATE_MAX_DOWNLOAD_BYTES. WinHTTP follows HTTPS->HTTPS redirects by default (GitHub
+/// release downloads redirect to release-assets.githubusercontent.com) and refuses HTTPS->HTTP.
+std::string fetchHttpsPath(HINTERNET hConnect, const std::wstring& path, bool acceptGitHubJson = false) {
     std::string body;
-    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (hRequest) {
-        if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        const wchar_t* headers = acceptGitHubJson ? L"Accept: application/vnd.github+json\r\n" : WINHTTP_NO_ADDITIONAL_HEADERS;
+        DWORD headersLen = acceptGitHubJson ? (DWORD)-1L : 0;
+        if (WinHttpSendRequest(hRequest, headers, headersLen, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
             WinHttpReceiveResponse(hRequest, nullptr)) {
             DWORD statusCode = 0, statusSize = sizeof(statusCode);
             WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
@@ -774,6 +791,7 @@ std::string fetchWorkBuddyPath(HINTERNET hConnect, LPCWSTR path) {
                     std::vector<char> buf(avail);
                     DWORD readBytes = 0;
                     if (WinHttpReadData(hRequest, buf.data(), avail, &readBytes) && readBytes > 0) {
+                        if (body.size() + readBytes > UPDATE_MAX_DOWNLOAD_BYTES) { body.clear(); break; }
                         body.append(buf.data(), readBytes);
                     } else {
                         break;
@@ -846,34 +864,57 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 8000, 8000, 8000, 8000);
-        HINTERNET hConnect = WinHttpConnect(hSession, L"kurocat-download.app.workbuddy.host", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (hConnect) {
-            std::string body = fetchWorkBuddyPath(hConnect, L"/version.json?sharecode=JVAABIVZ7L");
-            std::string tag = extractJsonStringField(body, "tag_name");
-            std::string url = extractJsonStringField(body, "html_url");
-            std::string notesZh = extractFirstJsonStringField(body, { "changelog_zh", "notes_zh" });
-            std::string notesEn = extractFirstJsonStringField(body, { "changelog_en", "notes_en" });
-            std::string notes = extractFirstJsonStringField(body, { "changelog", "notes", "release_notes", "body" });
-
-            if (tag.empty()) {
-                std::string html = fetchWorkBuddyPath(hConnect, L"/?sharecode=JVAABIVZ7L");
-                tag = extractVersionFromHtml(html);
-                notesZh.clear();
-                notesEn.clear();
-                notes.clear();
-            }
-
-            if (!tag.empty()) {
+        // Release notes are display-only text from the mirror's version.json (they never decide what
+        // gets installed), so they are shown whichever source supplied the version below.
+        std::string mirrorBody;
+        HINTERNET hMirror = WinHttpConnect(hSession, utf8ToWide(kuro_update::MIRROR_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+        if (hMirror) {
+            mirrorBody = fetchHttpsPath(hMirror, L"/version.json?sharecode=JVAABIVZ7L");
+            res->notesZh = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_zh", "notes_zh" }));
+            res->notesEn = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_en", "notes_en" }));
+            res->notes = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog", "notes", "release_notes", "body" }));
+        }
+        // 1) GitHub Releases: version + the SHA-256 digest GitHub computed for our asset.
+        if (HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(kuro_update::GITHUB_API_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+            std::string body = fetchHttpsPath(hConnect, utf8ToWide(kuro_update::GITHUB_API_LATEST_PATH), true);
+            kuro_update::ReleaseAsset rel = kuro_update::parseGitHubRelease(body, UPDATE_ASSET_NAME);
+            if (rel.ok) {
                 res->ok = true;
-                res->latestTag = utf8ToWide(tag);
-                res->releaseUrl = url.empty() ? UPDATE_PAGE_URL : utf8ToWide(url);
-                res->notesZh = utf8ToWide(notesZh);
-                res->notesEn = utf8ToWide(notesEn);
-                res->notes = utf8ToWide(notes);
+                res->latestTag = utf8ToWide(rel.tag);
+                res->releaseUrl = utf8ToWide(rel.pageUrl);
+                // Notes in the mirror's version.json may describe a different release than GitHub's latest.
+                if (extractJsonStringField(mirrorBody, "tag_name") != rel.tag) {
+                    res->notesZh.clear();
+                    res->notesEn.clear();
+                    res->notes.clear();
+                }
                 res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
+                if (rel.verifiable) {
+                    res->sha256 = rel.sha256;
+                    res->githubPath = rel.githubPath;
+                    res->mirrorPath = rel.mirrorPath;
+                }
             }
             WinHttpCloseHandle(hConnect);
         }
+        // 2) GitHub unreachable (common in mainland China): the mirror may still tell us a newer
+        //    version exists, but without a GitHub digest we only offer the download page.
+        if (!res->ok && hMirror) {
+            std::string tag = extractJsonStringField(mirrorBody, "tag_name");
+            if (tag.empty()) {
+                tag = extractVersionFromHtml(fetchHttpsPath(hMirror, L"/?sharecode=JVAABIVZ7L"));
+                res->notesZh.clear();
+                res->notesEn.clear();
+                res->notes.clear();
+            }
+            if (kuro_update::isSafeVersionTag(tag)) {
+                res->ok = true;
+                res->latestTag = utf8ToWide(tag);
+                res->releaseUrl = UPDATE_MIRROR_PAGE_URL;
+                res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
+            }
+        }
+        if (hMirror) WinHttpCloseHandle(hMirror);
         WinHttpCloseHandle(hSession);
     }
 
@@ -920,8 +961,22 @@ bool launchProcessArgs(const std::wstring& exePath, const std::wstring& args) {
     return false;
 }
 
+struct UpdateDownloadThreadParams {
+    HWND notifyHwnd;
+    std::string expectedSha256;
+    std::string githubPath;
+    std::string mirrorPath;
+};
+
 DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
-    HWND notifyHwnd = reinterpret_cast<HWND>(param);
+    auto* p = static_cast<UpdateDownloadThreadParams*>(param);
+    HWND notifyHwnd = p->notifyHwnd;
+    const std::string expectedSha = p->expectedSha256;
+    const std::pair<const char*, std::string> sources[] = {
+        { kuro_update::GITHUB_HOST, p->githubPath },
+        { kuro_update::MIRROR_HOST, p->mirrorPath },
+    };
+    delete p;
     auto* res = new UpdateDownloadResult();
     std::string exeBytes;
 
@@ -929,14 +984,25 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 10000, 10000, 30000, 60000);
-        HINTERNET hConnect = WinHttpConnect(hSession, L"kurocat-download.app.workbuddy.host", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (hConnect) {
-            exeBytes = fetchWorkBuddyPath(hConnect, UPDATE_WIN_EXE_PATH);
+        // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
+        for (const auto& src : sources) {
+            if (src.second.empty()) continue;
+            HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(src.first).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+            if (!hConnect) continue;
+            std::string bytes = fetchHttpsPath(hConnect, utf8ToWide(src.second));
             WinHttpCloseHandle(hConnect);
+            if (!bytes.empty() && kuro_update::digestsMatch(kuro_update::sha256Hex(bytes), expectedSha)) {
+                exeBytes.swap(bytes);
+                break;
+            }
+            if (!bytes.empty()) {
+                OutputDebugStringW((L"[KuroCat] Update from " + utf8ToWide(src.first) + L" rejected: SHA-256 mismatch\n").c_str());
+            }
         }
         WinHttpCloseHandle(hSession);
     }
 
+    // exeBytes is non-empty only when it matched the GitHub digest.
     if (exeBytes.size() > 50000 && exeBytes[0] == 'M' && exeBytes[1] == 'Z') {
         wchar_t curExe[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, curExe, MAX_PATH);
@@ -972,11 +1038,20 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
 
 void startInAppUpdate(AppState& app) {
     if (app.isUpdating || !app.menuOwnerHwnd) return;
+    if (!kuro_update::isLowerHex64(app.availableUpdateSha256) || app.availableUpdateGithubPath.empty()) {
+        // No GitHub-published checksum for this release: never install unverified bytes.
+        std::wstring url = !app.availableUpdateUrl.empty() ? app.availableUpdateUrl : UPDATE_PAGE_URL;
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     app.isUpdating = true;
-    HANDLE hThread = CreateThread(nullptr, 0, updateDownloadThreadProc, app.menuOwnerHwnd, 0, nullptr);
+    auto* params = new UpdateDownloadThreadParams{
+        app.menuOwnerHwnd, app.availableUpdateSha256, app.availableUpdateGithubPath, app.availableUpdateMirrorPath };
+    HANDLE hThread = CreateThread(nullptr, 0, updateDownloadThreadProc, params, 0, nullptr);
     if (hThread) {
         CloseHandle(hThread);
     } else {
+        delete params;
         app.isUpdating = false;
     }
 }
@@ -3735,6 +3810,9 @@ void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
     if (res.ok && res.hasUpdate) {
         app.availableUpdateVersion = res.latestTag;
         app.availableUpdateUrl = res.releaseUrl;
+        app.availableUpdateSha256 = res.sha256;
+        app.availableUpdateGithubPath = res.githubPath;
+        app.availableUpdateMirrorPath = res.mirrorPath;
         if (!res.manual && app.settings.suppressAutoUpdatePrompt) return;
 
         std::wstring rawNotes = en
@@ -3761,6 +3839,13 @@ void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
                 + notesBlock
                 + L"\n\n\u5982\u679C\u4F60\u5DF2\u7ECF\u4E0B\u8F7D\u8FC7\u65B0\u7248\uFF0C\u76F4\u63A5\u53CC\u51FB\u65B0\u7248 exe \u5373\u53EF\u81EA\u52A8\u66FF\u6362\u6389\u8FD9\u4E2A\u65E7\u7248\u3002"
                 + L"\n\n\u70B9\u51FB\u300C\u7ACB\u5373\u66F4\u65B0\u300D\u5C06\u81EA\u52A8\u4E0B\u8F7D\u5E76\u66F4\u65B0\u91CD\u542F\uFF1B\n\u70B9\u51FB\u300C\u6682\u4E0D\u66F4\u65B0\u300D\u540E\u7EED\u5C06\u4E0D\u518D\u81EA\u52A8\u5F39\u7A97\u63D0\u9192\uFF08\u968F\u65F6\u53EF\u5728\u53F3\u952E\u83DC\u5355\u70B9\u51FB\u300C\u68C0\u67E5\u66F4\u65B0\u300D\uFF09\u3002");
+        const bool canAutoInstall = kuro_update::isLowerHex64(res.sha256);
+        if (!canAutoInstall) {
+            // GitHub (the source of the checksum) was unreachable: offer the download page only.
+            body += en
+                ? L"\n\nAutomatic install is unavailable right now because the update could not be verified against GitHub. \"Update Now\" will open the download page instead."
+                : L"\n\n\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5 GitHub \u6821\u9A8C\u66F4\u65B0\u5305\uFF0C\u4E0D\u80FD\u81EA\u52A8\u5B89\u88C5\uFF1B\u70B9\u51FB\u300C\u7ACB\u5373\u66F4\u65B0\u300D\u5C06\u6253\u5F00\u4E0B\u8F7D\u9875\u3002";
+        }
         showUpdateResultWindow(
             app, UpdateDialogKind::UpdateAvailable, title, heading, body, false, res.manual,
             res.releaseUrl,
