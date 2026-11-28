@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
+#include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "CatRenderer.hpp"
@@ -52,6 +53,16 @@ static constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Linux-arm64.tar.gz";
 #else
 static constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Linux-x86_64.tar.gz";
 #endif
+
+// UI strings for the current language (settings.language, mirrored into kuro_i18n::currentLanguage()).
+static inline const char* T(const char* zh, const char* en, const char* ru) { return kuro_i18n::tr(zh, en, ru); }
+static inline std::string TS(const std::string& zh, const std::string& en, const std::string& ru) {
+    switch (kuro_i18n::currentLanguage()) {
+        case kuro_i18n::LANG_EN: return en;
+        case kuro_i18n::LANG_RU: return ru;
+        default: return zh;
+    }
+}
 
 struct LinuxApp {
     GtkWidget* window = nullptr;
@@ -372,7 +383,9 @@ static bool setAutoStartEnabled(bool enable) {
       << "Type=Application\n"
       << "Name=KuroCat\n"
       << "Name[zh_CN]=KuroCat 黑猫桌宠\n"
+      << "Name[ru]=KuroCat — питомец-котик\n"
       << "Comment=Native desktop keyboard & mouse cat pet\n"
+      << "Comment[ru]=Котик на рабочем столе, который реагирует на клавиатуру и мышь\n"
       << "Exec=\"" << exe << "\"\n"
       << "Icon=kurocat\n"
       << "Terminal=false\n"
@@ -854,7 +867,6 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                 g_app->isCheckingUpdates = false;
                 g_app->pendingManualUpdateCheck = false;
             }
-            bool en = g_app && g_app->settings.isEnglish;
             if (g_app && r->ok && r->hasUpdate) {
                 g_app->availableUpdateVersion = r->latestTag;
                 g_app->availableUpdateUrl = r->releaseUrl;
@@ -865,31 +877,35 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                     delete r;
                     return G_SOURCE_REMOVE;
                 }
-                const std::string& rawNotes = en
+                // No Russian notes are published; Russian falls back to the English notes.
+                const std::string& rawNotes = (kuro_i18n::currentLanguage() != kuro_i18n::LANG_ZH)
                     ? (!r->notesEn.empty() ? r->notesEn : (!r->notes.empty() ? r->notes : r->notesZh))
                     : (!r->notesZh.empty() ? r->notesZh : (!r->notes.empty() ? r->notes : r->notesEn));
                 std::string releaseNotes = formatReleaseNotes(rawNotes);
                 std::string notesBlock = releaseNotes.empty()
                     ? std::string("")
-                    : ((en ? "\n\nWhat's New:\n" : "\n\n更新内容：\n") + releaseNotes);
-                std::string secondary = en
-                    ? (std::string("Current version: v") + APP_VERSION + "\nLatest version: " + r->latestTag + notesBlock
-                        + "\n\nClick \"Update Now\" to download and restart automatically.\nClick \"Later\" to stop automatic prompts (you can still check manually from the menu).")
-                    : (std::string("当前版本：v") + APP_VERSION + "\n最新版本：" + r->latestTag + notesBlock
-                        + "\n\n点击「立即更新」将在后台自动下载并重启。\n点击「暂不更新」后续将不再自动弹窗提醒（随时可在右键菜单点击「检查更新」）。");
+                    : (T("\n\n更新内容：\n", "\n\nWhat's New:\n", "\n\nЧто нового:\n") + releaseNotes);
+                const std::string cur = std::string("v") + APP_VERSION;
+                std::string secondary = TS(
+                    "当前版本：" + cur + "\n最新版本：" + r->latestTag + notesBlock
+                        + "\n\n点击「立即更新」将在后台自动下载并重启。\n点击「暂不更新」后续将不再自动弹窗提醒（随时可在右键菜单点击「检查更新」）。",
+                    "Current version: " + cur + "\nLatest version: " + r->latestTag + notesBlock
+                        + "\n\nClick \"Update Now\" to download and restart automatically.\nClick \"Later\" to stop automatic prompts (you can still check manually from the menu).",
+                    "Текущая версия: " + cur + "\nНовая версия: " + r->latestTag + notesBlock
+                        + "\n\nНажмите «Обновить сейчас», чтобы скачать обновление и автоматически перезапустить программу.\nНажмите «Не сейчас», чтобы больше не показывать автоматические напоминания (проверить вручную можно через меню).");
                 if (!kuro_update::isLowerHex64(r->sha256)) {
                     // GitHub (the source of the checksum) was unreachable: "Update Now" only opens the download page.
-                    secondary += en
-                        ? "\n\nAutomatic install is unavailable right now because the update could not be verified against GitHub. \"Update Now\" will open the download page instead."
-                        : "\n\n暂时无法连接 GitHub 校验更新包，不能自动安装；点击「立即更新」将打开下载页。";
+                    secondary += T("\n\n暂时无法连接 GitHub 校验更新包，不能自动安装；点击「立即更新」将打开下载页。",
+                                   "\n\nAutomatic install is unavailable right now because the update could not be verified against GitHub. \"Update Now\" will open the download page instead.",
+                                   "\n\nСейчас не удаётся проверить обновление через GitHub, поэтому автоматическая установка недоступна. «Обновить сейчас» откроет страницу загрузки.");
                 }
                 GtkWidget* dlg = gtk_message_dialog_new(
                     nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
-                    en ? "New KuroCat %s Available" : "发现 KuroCat 新版本 %s", r->latestTag.c_str());
+                    T("发现 KuroCat 新版本 %s", "New KuroCat %s Available", "Доступна новая версия KuroCat %s"), r->latestTag.c_str());
                 gtk_message_dialog_format_secondary_text(
                     GTK_MESSAGE_DIALOG(dlg), "%s", secondary.c_str());
-                gtk_dialog_add_button(GTK_DIALOG(dlg), en ? "Update Now" : "立即更新", GTK_RESPONSE_YES);
-                gtk_dialog_add_button(GTK_DIALOG(dlg), en ? "Later" : "暂不更新", GTK_RESPONSE_NO);
+                gtk_dialog_add_button(GTK_DIALOG(dlg), T("立即更新", "Update Now", "Обновить сейчас"), GTK_RESPONSE_YES);
+                gtk_dialog_add_button(GTK_DIALOG(dlg), T("暂不更新", "Later", "Не сейчас"), GTK_RESPONSE_NO);
                 int resp = gtk_dialog_run(GTK_DIALOG(dlg));
                 gtk_widget_destroy(dlg);
                 if (resp == GTK_RESPONSE_YES) {
@@ -906,14 +922,14 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                     r->ok ? GTK_MESSAGE_INFO : GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
                     "%s",
                     r->ok
-                        ? (en ? "You Are Up to Date" : "已是最新版本")
-                        : (en ? "Unable to Check for Updates" : "检查更新失败"));
+                        ? T("已是最新版本", "You Are Up to Date", "У вас последняя версия")
+                        : T("检查更新失败", "Unable to Check for Updates", "Не удалось проверить обновления"));
                 gtk_message_dialog_format_secondary_text(
                     GTK_MESSAGE_DIALOG(dlg),
                     "%s",
                     r->ok
-                        ? (en ? "Current version is already the latest version." : "当前版本已是最新版本。")
-                        : (en ? "Could not reach the update server. Please check your network connection and try again later." : "无法连接到更新服务器，请稍后重试或检查网络连接。"));
+                        ? T("当前版本已是最新版本。", "Current version is already the latest version.", "Это последняя версия.")
+                        : T("无法连接到更新服务器，请稍后重试或检查网络连接。", "Could not reach the update server. Please check your network connection and try again later.", "Не удалось связаться с сервером обновлений. Проверьте подключение к сети и попробуйте позже."));
                 gtk_dialog_run(GTK_DIALOG(dlg));
                 gtk_widget_destroy(dlg);
             }
@@ -944,6 +960,8 @@ static void writeUserDesktopEntry(const std::string& exePath) {
       << "Name[zh_CN]=KuroCat 黑猫键盘桌宠\n"
       << "Comment=Full-state keyboard & mouse desktop cat pet\n"
       << "Comment[zh_CN]=打字/游戏全状态监听键盘小黑猫桌宠\n"
+      << "Name[ru]=KuroCat — питомец-котик\n"
+      << "Comment[ru]=Котик на рабочем столе, который реагирует на клавиатуру и мышь в работе и играх\n"
       << "Exec=\"" << exePath << "\"\n"
       << "Icon=kurocat\n"
       << "Terminal=false\n"
@@ -1049,20 +1067,22 @@ static void startInAppUpdate() {
                     acquireSingleInstance();
                     GtkWidget* dlg = gtk_message_dialog_new(
                         nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-                        "重启失败");
+                        "%s", T("重启失败", "Restart failed", "Не удалось перезапустить"));
                     gtk_message_dialog_format_secondary_text(
                         GTK_MESSAGE_DIALOG(dlg),
-                        "新版本已安装到 %s，请手动重启 KuroCat。", p->second.c_str());
+                        T("新版本已安装到 %s，请手动重启 KuroCat。", "The new version was installed to %s. Please restart KuroCat manually.", "Новая версия установлена в %s. Перезапустите KuroCat вручную."), p->second.c_str());
                     gtk_dialog_run(GTK_DIALOG(dlg));
                     gtk_widget_destroy(dlg);
                 }
             } else {
                 GtkWidget* dlg = gtk_message_dialog_new(
                     nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO,
-                    "自动更新失败");
+                    "%s", T("自动更新失败", "Automatic update failed", "Не удалось обновить автоматически"));
                 gtk_message_dialog_format_secondary_text(
-                    GTK_MESSAGE_DIALOG(dlg),
-                    "自动下载或替换安装包失败，是否打开下载页手动下载？");
+                    GTK_MESSAGE_DIALOG(dlg), "%s",
+                    T("自动下载、校验或替换安装包失败，是否打开下载页手动下载？",
+                      "Something went wrong while downloading, verifying or replacing the app. Open the download page to update manually?",
+                      "Не удалось скачать, проверить или заменить программу. Открыть страницу загрузки, чтобы обновить вручную?"));
                 int resp = gtk_dialog_run(GTK_DIALOG(dlg));
                 gtk_widget_destroy(dlg);
                 if (resp == GTK_RESPONSE_YES) {
@@ -1133,11 +1153,24 @@ static void showMessage(GtkMessageType type, const char* title, const std::strin
     GtkWindow* parent = g_app && g_app->dressingRoom ? GTK_WINDOW(g_app->dressingRoom) : nullptr;
     GtkWidget* dlg = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, type, GTK_BUTTONS_NONE, "%s", title);
     if (!detail.empty()) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", detail.c_str());
-    gtk_dialog_add_button(GTK_DIALOG(dlg), "知道了", GTK_RESPONSE_OK);
-    gtk_window_set_title(GTK_WINDOW(dlg), "KuroCat 换装间");
+    gtk_dialog_add_button(GTK_DIALOG(dlg), T("知道了", "OK", "Понятно"), GTK_RESPONSE_OK);
+    gtk_window_set_title(GTK_WINDOW(dlg), T("KuroCat 换装间", "KuroCat Dressing Room", "Гардероб KuroCat"));
     gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
     gtk_dialog_run(GTK_DIALOG(dlg));
     gtk_widget_destroy(dlg);
+}
+
+/// Name shown in the UI. Built-in coats are translated; imported skins keep their author-given name.
+static std::string localizedSkinName(const SkinSpec& skin) {
+    if (skin.builtIn) {
+        if (skin.id == "builtin:0") return T("经典小黑猫", "Classic Black Cat", "Классический чёрный кот");
+        if (skin.id == "builtin:1") return T("挖煤暹罗猫", "Siamese Cat", "Сиамский кот");
+        if (skin.id == "builtin:2") return T("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым");
+        if (skin.id == "builtin:3") return T("橘白猫", "Orange & White Cat", "Рыже-белый кот");
+        if (skin.id == "builtin:4") return T("呆猫", "Dazed Cat", "Растерянный кот");
+        if (skin.id == "builtin:5") return T("狸花猫", "Tabby Cat", "Полосатый кот");
+    }
+    return skin.name;
 }
 
 static void refreshDressingRoom(LinuxApp& app);
@@ -1181,19 +1214,21 @@ static std::string abbreviatedSkinsDirText() {
 static void refreshDressingRoom(LinuxApp& app) {
     if (app.dressingSubtitle) {
         const SkinSpec& skin = activeSkin(app);
-        gchar* name = g_markup_escape_text(skin.name.c_str(), -1);
-        std::string markup = std::string("<span size='small' foreground='#A8998D'>正在穿</span>\n"
-                                         "<span size='large' weight='bold' foreground='#5A4A40'>") + name + "</span>";
+        gchar* name = g_markup_escape_text(localizedSkinName(skin).c_str(), -1);
+        std::string markup = std::string("<span size='small' foreground='#A8998D'>") + T("正在穿", "Now wearing", "Сейчас надет") + "</span>\n"
+                             "<span size='large' weight='bold' foreground='#5A4A40'>" + name + "</span>";
         g_free(name);
         if (!skin.author.empty()) {
             gchar* author = g_markup_escape_text(skin.author.c_str(), -1);
-            markup += std::string("\n<span size='small' foreground='#A8998D'>作者 ") + author + "</span>";
+            markup += std::string("\n<span size='small' foreground='#A8998D'>") + TS(std::string("作者 ") + author, std::string("by ") + author, std::string("автор: ") + author) + "</span>";
             g_free(author);
         }
         gtk_label_set_markup(GTK_LABEL(app.dressingSubtitle), markup.c_str());
     }
     if (app.dressingFooter) {
-        std::string footerText = "皮肤独立保存在 " + abbreviatedSkinsDirText() + "（软件更新会自动保留）  ·  右键小猫 → 猫咪皮肤 可切换或备份";
+        std::string footerText = TS("皮肤独立保存在 " + abbreviatedSkinsDirText() + "（软件更新会自动保留）  ·  右键小猫 → 猫咪皮肤 可切换或备份",
+           "Skins are stored separately in " + abbreviatedSkinsDirText() + " (kept across app updates)  ·  Right-click the cat → Cat Skin to switch or back up",
+           "Скины хранятся отдельно в " + abbreviatedSkinsDirText() + " (сохраняются при обновлении)  ·  ПКМ по коту → «Скин кота», чтобы сменить или сделать копию");
         gtk_label_set_text(GTK_LABEL(app.dressingFooter), footerText.c_str());
     }
     if (app.dressingPreview) gtk_widget_queue_draw(app.dressingPreview);
@@ -1206,14 +1241,15 @@ static bool importSkinFile(LinuxApp& app, const std::string& path) {
     if (!app.skins.importFile(path, id, error)) {
         std::string base = path.substr(path.find_last_of('/') + 1);
         // With 换装间 open the red status line explains it in place; a dialog is only for drops onto the cat.
-        if (app.dressingRoom) setDressingStatus(app, "没能导入「" + base + "」：" + error, 2);
-        else showMessage(GTK_MESSAGE_ERROR, "无法导入这个皮肤", "「" + base + "」：" + error);
+        if (app.dressingRoom) setDressingStatus(app, TS("没能导入「" + base + "」：" + error, "Couldn't import \"" + base + "\": " + error, "Не удалось импортировать «" + base + "»: " + error), 2);
+        else showMessage(GTK_MESSAGE_ERROR, T("无法导入这个皮肤", "Couldn't import this skin", "Не удалось импортировать скин"), TS("「" + base + "」：" + error, "\"" + base + "\": " + error, "«" + base + "»: " + error));
         return false;
     }
     selectCustomSkin(app, id);
     const SkinSpec* s = app.skins.find(id);
-    std::string msg = "✓ 已换上「" + (s ? s->name : std::string("新皮肤")) + "」";
-    if (s && !s->author.empty()) msg += "（作者：" + s->author + "）";
+    const std::string skinName = s ? s->name : std::string(T("新皮肤", "new skin", "новый скин"));
+    std::string msg = TS("✓ 已换上「" + skinName + "」", "✓ Now wearing \"" + skinName + "\"", "✓ Надет скин «" + skinName + "»");
+    if (s && !s->author.empty()) msg += TS("（作者：" + s->author + "）", " (by " + s->author + ")", " (автор: " + s->author + ")");
     setDressingStatus(app, msg, 1);
     refreshDressingRoom(app);
     return true;
@@ -1224,14 +1260,15 @@ static bool importKeyboardSkinFile(LinuxApp& app, const std::string& path) {
     std::string id, error;
     if (!app.kbLibrary.importFile(path, id, error)) {
         std::string base = path.substr(path.find_last_of('/') + 1);
-        if (app.dressingRoom) setDressingStatus(app, "没能导入键盘皮肤「" + base + "」：" + error, 2);
-        else showMessage(GTK_MESSAGE_ERROR, "无法导入这个键盘皮肤", "「" + base + "」：" + error);
+        if (app.dressingRoom) setDressingStatus(app, TS("没能导入键盘皮肤「" + base + "」：" + error, "Couldn't import keyboard skin \"" + base + "\": " + error, "Не удалось импортировать скин клавиатуры «" + base + "»: " + error), 2);
+        else showMessage(GTK_MESSAGE_ERROR, T("无法导入这个键盘皮肤", "Failed to import keyboard skin", "Не удалось импортировать скин клавиатуры"), TS("「" + base + "」：" + error, "\"" + base + "\": " + error, "«" + base + "»: " + error));
         return false;
     }
     selectCustomKeyboard(app, id);
     const KeyboardSkinSpec* kb = app.kbLibrary.find(id);
-    std::string msg = "✓ 已换上键盘皮肤「" + (kb ? kb->name : std::string("新键盘")) + "」";
-    if (kb && !kb->author.empty()) msg += "（作者：" + kb->author + "）";
+    const std::string kbName = kb ? kb->name : std::string(T("新键盘", "new keyboard", "новая клавиатура"));
+    std::string msg = TS("✓ 已换上键盘皮肤「" + kbName + "」", "✓ Now using keyboard skin \"" + kbName + "\"", "✓ Установлен скин клавиатуры «" + kbName + "»");
+    if (kb && !kb->author.empty()) msg += TS("（作者：" + kb->author + "）", " (by " + kb->author + ")", " (автор: " + kb->author + ")");
     setDressingStatus(app, msg, 1);
     refreshDressingRoom(app);
     return true;
@@ -1283,15 +1320,14 @@ static void enableSkinDrop(GtkWidget* widget, bool gtkHighlight = true, bool str
 }
 
 static void chooseKeyboardSkinFile() {
-    bool en = g_app && g_app->settings.isEnglish;
     GtkWidget* chooser = gtk_file_chooser_dialog_new(
-        en ? "Choose Keyboard Skin (.kurokb / .json)" : "选择键盘皮肤文件 (.kurokb / .json)",
+        T("选择键盘皮肤文件 (.kurokb / .json)", "Choose Keyboard Skin (.kurokb / .json)", "Выберите скин клавиатуры (.kurokb / .json)"),
         g_app && g_app->dressingRoom ? GTK_WINDOW(g_app->dressingRoom) : nullptr,
         GTK_FILE_CHOOSER_ACTION_OPEN,
-        en ? "Cancel" : "取消", GTK_RESPONSE_CANCEL,
-        en ? "Import" : "导入", GTK_RESPONSE_ACCEPT, nullptr);
+        T("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
+        T("导入", "Import", "Импорт"), GTK_RESPONSE_ACCEPT, nullptr);
     GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, en ? "KuroCat Keyboard Skin (*.kurokb, *.json)" : "KuroCat 键盘皮肤 (*.kurokb, *.json)");
+    gtk_file_filter_set_name(filter, T("KuroCat 键盘皮肤 (*.kurokb, *.json)", "KuroCat Keyboard Skin (*.kurokb, *.json)", "Скин клавиатуры KuroCat (*.kurokb, *.json)"));
     gtk_file_filter_add_pattern(filter, "*.kurokb");
     gtk_file_filter_add_pattern(filter, "*.json");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser), filter);
@@ -1305,11 +1341,11 @@ static void chooseKeyboardSkinFile() {
 }
 
 static void chooseSkinFile() {
-    GtkWidget* chooser = gtk_file_chooser_dialog_new("选择 .kurocat 皮肤文件",
+    GtkWidget* chooser = gtk_file_chooser_dialog_new(T("选择 .kurocat 皮肤文件", "Choose a .kurocat Skin File", "Выберите файл скина .kurocat"),
         g_app->dressingRoom ? GTK_WINDOW(g_app->dressingRoom) : nullptr, GTK_FILE_CHOOSER_ACTION_OPEN,
-        "取消", GTK_RESPONSE_CANCEL, "导入", GTK_RESPONSE_ACCEPT, nullptr);
+        T("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL, T("导入", "Import", "Импорт"), GTK_RESPONSE_ACCEPT, nullptr);
     GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "KuroCat 皮肤 (*.kurocat)");
+    gtk_file_filter_set_name(filter, T("KuroCat 皮肤 (*.kurocat)", "KuroCat Skin (*.kurocat)", "Скин KuroCat (*.kurocat)"));
     gtk_file_filter_add_pattern(filter, "*.kurocat");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser), filter);
     if (gtk_dialog_run(GTK_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT) {
@@ -1388,7 +1424,7 @@ static void showDressingRoom() {
 
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     g_app->dressingRoom = win;
-    gtk_window_set_title(GTK_WINDOW(win), "换装间");
+    gtk_window_set_title(GTK_WINDOW(win), T("换装间", "Dressing Room", "Гардероб"));
     gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
     gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -1430,7 +1466,7 @@ static void showDressingRoom() {
 
     GtkWidget* titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_valign(titles, GTK_ALIGN_CENTER);
-    GtkWidget* title = gtk_label_new("换装间");
+    GtkWidget* title = gtk_label_new(T("换装间", "Dressing Room", "Гардероб"));
     style(title, "kc-title");
     gtk_widget_set_halign(title, GTK_ALIGN_START);
     GtkWidget* subtitle = gtk_label_new("");
@@ -1439,7 +1475,9 @@ static void showDressingRoom() {
     gtk_label_set_ellipsize(GTK_LABEL(subtitle), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(subtitle), 20);
     g_app->dressingSubtitle = subtitle;
-    GtkWidget* hint = gtk_label_new("导入皮肤工坊做好的 .kurocat 文件，\n小猫会立刻换上新毛色。");
+    GtkWidget* hint = gtk_label_new(T("导入皮肤工坊做好的 .kurocat 文件，\n小猫会立刻换上新毛色。",
+                                      "Import a .kurocat file made in the Skin Workshop\nand the cat will wear its new coat right away.",
+                                      "Импортируйте файл .kurocat из мастерской скинов —\nкот сразу сменит окрас."));
     style(hint, "kc-hint");
     gtk_widget_set_halign(hint, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(titles), title, FALSE, FALSE, 0);
@@ -1466,8 +1504,8 @@ static void showDressingRoom() {
         cairo_set_dash(cr, nullptr, 0, 0);
         cairo_set_source_rgba(cr, 0.910, 0.588, 0.306, hover ? 1.0 : 0.85);
         drawPaw(cr, W / 2, H / 2 - 26, hover ? 1.15 : 1.0);
-        drawCenteredText(cr, w, hover ? "松手就换上啦" : "把 .kurocat 皮肤拖到这里", "Sans Bold 12", W / 2, H / 2 + 2, 0.353, 0.290, 0.251);
-        drawCenteredText(cr, w, "也可以直接拖到桌面上的小猫身上 · 点这里选择文件", "Sans 9", W / 2, H / 2 + 26, 0.627, 0.561, 0.510);
+        drawCenteredText(cr, w, hover ? T("松手就换上啦", "Let go to put it on", "Отпустите, чтобы надеть") : T("把 .kurocat 皮肤拖到这里", "Drop a .kurocat skin here", "Перетащите сюда скин .kurocat"), "Sans Bold 12", W / 2, H / 2 + 2, 0.353, 0.290, 0.251);
+        drawCenteredText(cr, w, T("也可以直接拖到桌面上的小猫身上 · 点这里选择文件", "You can also drop it right on the cat · Click here to choose a file", "Можно бросить прямо на кота · Нажмите, чтобы выбрать файл"), "Sans 9", W / 2, H / 2 + 26, 0.627, 0.561, 0.510);
         return FALSE;
     })), nullptr);
     g_signal_connect(drop, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* e, gpointer) -> gboolean {
@@ -1485,7 +1523,7 @@ static void showDressingRoom() {
     }), nullptr);
     gtk_box_pack_start(GTK_BOX(box), drop, FALSE, FALSE, 0);
 
-    GtkWidget* button = gtk_button_new_with_label("选择文件…");
+    GtkWidget* button = gtk_button_new_with_label(T("选择文件…", "Choose File…", "Выбрать файл…"));
     style(button, "kc-primary");
     gtk_widget_set_halign(button, GTK_ALIGN_CENTER);
     g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { chooseSkinFile(); }), nullptr);
@@ -1500,7 +1538,9 @@ static void showDressingRoom() {
     gtk_box_pack_start(GTK_BOX(box), g_app->dressingStatus, FALSE, FALSE, 0);
 
     std::string where = abbreviatedSkinsDirText();
-    GtkWidget* footer = gtk_label_new(("皮肤独立保存在 " + where + "（软件更新会自动保留）  ·  右键小猫 → 猫咪皮肤 可切换或备份").c_str());
+    GtkWidget* footer = gtk_label_new(TS("皮肤独立保存在 " + where + "（软件更新会自动保留）  ·  右键小猫 → 猫咪皮肤 可切换或备份",
+           "Skins are stored separately in " + where + " (kept across app updates)  ·  Right-click the cat → Cat Skin to switch or back up",
+           "Скины хранятся отдельно в " + where + " (сохраняются при обновлении)  ·  ПКМ по коту → «Скин кота», чтобы сменить или сделать копию").c_str());
     g_app->dressingFooter = footer;
     style(footer, "kc-footer");
     gtk_label_set_line_wrap(GTK_LABEL(footer), TRUE);
@@ -1509,7 +1549,7 @@ static void showDressingRoom() {
     gtk_label_set_selectable(GTK_LABEL(footer), TRUE);
     gtk_box_pack_start(GTK_BOX(box), footer, FALSE, FALSE, 0);
 
-    setDressingStatus(*g_app, "支持拖入多个文件；坏掉的文件会告诉你哪里不对。", 0);
+    setDressingStatus(*g_app, T("支持拖入多个文件；坏掉的文件会告诉你哪里不对。", "You can drop several files at once; broken files will tell you what's wrong.", "Можно перетащить сразу несколько файлов; для повреждённых будет показано, что не так."), 0);
     refreshDressingRoom(*g_app);
     g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) {
         g_app->dressingRoom = nullptr;
@@ -1527,15 +1567,20 @@ static void confirmDeleteSkin(const std::string& id) {
     const SkinSpec* s = g_app->skins.find(id);
     if (!s) return;
     GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-        "删除皮肤「%s」？", s->name.c_str());
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "会从皮肤文件夹里删除这个文件，删除后需要重新导入。");
-    gtk_dialog_add_buttons(GTK_DIALOG(dlg), "取消", GTK_RESPONSE_CANCEL, "删除", GTK_RESPONSE_ACCEPT, nullptr);
+        T("删除皮肤「%s」？", "Delete skin \"%s\"?", "Удалить скин «%s»?"), s->name.c_str());
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s",
+        T("会从皮肤文件夹里删除这个文件，删除后需要重新导入。", "The file will be removed from your skins folder. You'll need to import it again to use it.", "Файл будет удалён из папки скинов. Чтобы снова его использовать, придётся импортировать заново."));
+    gtk_dialog_add_buttons(GTK_DIALOG(dlg), T("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL, T("删除", "Delete", "Удалить"), GTK_RESPONSE_ACCEPT, nullptr);
     gtk_window_set_title(GTK_WINDOW(dlg), "KuroCat");
     gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
     int response = gtk_dialog_run(GTK_DIALOG(dlg));
     gtk_widget_destroy(dlg);
     if (response != GTK_RESPONSE_ACCEPT) return;
-    if (!g_app->skins.remove(id)) { showMessage(GTK_MESSAGE_ERROR, "删除失败", "无法删除 " + SkinLibrary::dir() + "/" + id + ".kurocat"); return; }
+    if (!g_app->skins.remove(id)) {
+        const std::string path = SkinLibrary::dir() + "/" + id + ".kurocat";
+        showMessage(GTK_MESSAGE_ERROR, T("删除失败", "Delete failed", "Не удалось удалить"), TS("无法删除 " + path, "Couldn't delete " + path, "Не удалось удалить " + path));
+        return;
+    }
     if (g_app->settings.customSkin == id) selectCustomSkin(*g_app, "");
     refreshDressingRoom(*g_app);
     refreshSettingsWindow(*g_app);
@@ -1543,19 +1588,19 @@ static void confirmDeleteSkin(const std::string& id) {
 
 static void confirmBatchDeleteSkins() {
     LinuxApp& app = *g_app;
-    bool en = app.settings.isEnglish;
-    auto tr = [&](const char* zh, const char* eng) -> const char* { return en ? eng : zh; };
+    const int lang = kuro_i18n::clampLanguage(app.settings.language);
+    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     if (app.skins.skins.empty()) {
-        showMessage(GTK_MESSAGE_INFO, "KuroCat", tr("暂无已导入的自定义皮肤。", "No imported custom skins yet."));
+        showMessage(GTK_MESSAGE_INFO, "KuroCat", tr("暂无已导入的自定义皮肤。", "No imported custom skins yet.", "Пока нет импортированных скинов."));
         return;
     }
 
     GtkWidget* dlg = gtk_dialog_new_with_buttons(
-        tr("批量删除已导入皮肤", "Batch Delete Imported Skins"),
+        tr("批量删除已导入皮肤", "Batch Delete Imported Skins", "Управление импортированными скинами"),
         app.settingsWindow ? GTK_WINDOW(app.settingsWindow) : nullptr,
         GTK_DIALOG_MODAL,
-        tr("取消", "Cancel"), GTK_RESPONSE_CANCEL,
-        tr("删除所选", "Delete Selected"), GTK_RESPONSE_ACCEPT,
+        tr("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
+        tr("删除所选", "Delete Selected", "Удалить выбранные"), GTK_RESPONSE_ACCEPT,
         nullptr);
     gtk_window_set_default_size(GTK_WINDOW(dlg), 420, 440);
     gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
@@ -1565,7 +1610,7 @@ static void confirmBatchDeleteSkins() {
     gtk_box_set_spacing(GTK_BOX(area), 8);
 
     GtkWidget* tip = gtk_label_new(tr("勾选要批量删除的 .kurocat 皮肤（内置猫咪不受影响）：",
-                                      "Check imported .kurocat skins to remove (built-in cats stay safe):"));
+                                      "Check imported .kurocat skins to remove (built-in cats stay safe):", "Отметьте импортированные скины .kurocat для удаления (встроенные коты не пострадают):"));
     gtk_widget_set_halign(tip, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(area), tip, FALSE, FALSE, 0);
 
@@ -1574,14 +1619,14 @@ static void confirmBatchDeleteSkins() {
         std::vector<BatchRow> rows;
         GtkWidget* delBtn = nullptr;
         GtkWidget* countLbl = nullptr;
-        bool en = false;
+        int lang = kuro_i18n::LANG_ZH;
     } ctx;
-    ctx.en = en;
+    ctx.lang = lang;
     ctx.delBtn = gtk_dialog_get_widget_for_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget* btnAll = gtk_button_new_with_label(tr("全选", "All"));
-    GtkWidget* btnNone = gtk_button_new_with_label(tr("清空", "Clear"));
+    GtkWidget* btnAll = gtk_button_new_with_label(tr("全选", "All", "Все"));
+    GtkWidget* btnNone = gtk_button_new_with_label(tr("清空", "Clear", "Снять выбор"));
     ctx.countLbl = gtk_label_new("");
     gtk_widget_set_halign(ctx.countLbl, GTK_ALIGN_END);
     gtk_box_pack_start(GTK_BOX(bar), btnAll, FALSE, FALSE, 0);
@@ -1603,7 +1648,8 @@ static void confirmBatchDeleteSkins() {
             if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(r.chk))) ++sel;
         }
         char buf[64];
-        if (c->en) std::snprintf(buf, sizeof buf, "Selected: %d / %zu", sel, c->rows.size());
+        if (c->lang == kuro_i18n::LANG_EN) std::snprintf(buf, sizeof buf, "Selected: %d / %zu", sel, c->rows.size());
+        else if (c->lang == kuro_i18n::LANG_RU) std::snprintf(buf, sizeof buf, "Выбрано: %d / %zu", sel, c->rows.size());
         else std::snprintf(buf, sizeof buf, "已选 %d / %zu", sel, c->rows.size());
         gtk_label_set_text(GTK_LABEL(c->countLbl), buf);
         if (c->delBtn) gtk_widget_set_sensitive(c->delBtn, sel > 0 ? TRUE : FALSE);
@@ -1611,7 +1657,7 @@ static void confirmBatchDeleteSkins() {
 
     for (const SkinSpec& s : app.skins.skins) {
         std::string label = s.name;
-        if (s.id == app.settings.customSkin) label += tr(" [正在穿]", " [Active]");
+        if (s.id == app.settings.customSkin) label += tr(" [正在穿]", " [Active]", " [надет]");
         if (!s.author.empty()) label += " · " + s.author;
         GtkWidget* chk = gtk_check_button_new_with_label(label.c_str());
         g_signal_connect(chk, "toggled", G_CALLBACK(+[](GtkToggleButton*, gpointer data) {
@@ -1619,7 +1665,8 @@ static void confirmBatchDeleteSkins() {
             int sel = 0;
             for (const auto& r : c->rows) if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(r.chk))) ++sel;
             char buf[64];
-            if (c->en) std::snprintf(buf, sizeof buf, "Selected: %d / %zu", sel, c->rows.size());
+            if (c->lang == kuro_i18n::LANG_EN) std::snprintf(buf, sizeof buf, "Selected: %d / %zu", sel, c->rows.size());
+        else if (c->lang == kuro_i18n::LANG_RU) std::snprintf(buf, sizeof buf, "Выбрано: %d / %zu", sel, c->rows.size());
             else std::snprintf(buf, sizeof buf, "已选 %d / %zu", sel, c->rows.size());
             gtk_label_set_text(GTK_LABEL(c->countLbl), buf);
             if (c->delBtn) gtk_widget_set_sensitive(c->delBtn, sel > 0 ? TRUE : FALSE);
@@ -1652,12 +1699,12 @@ static void confirmBatchDeleteSkins() {
     GtkWidget* ask = gtk_message_dialog_new(
         app.settingsWindow ? GTK_WINDOW(app.settingsWindow) : nullptr,
         GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-        en ? "Delete %zu selected skin(s)?" : "确认批量删除这 %zu 款皮肤？", selectedIds.size());
+        T("确认批量删除这 %zu 款皮肤？", "Delete %zu selected skin(s)?", "Удалить выбранные скины (%zu)?"), selectedIds.size());
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(ask),
-        tr("会从皮肤文件夹里删除对应 .kurocat 文件，删除后需要重新导入。",
-           "Selected .kurocat files will be removed from the skins folder."));
-    gtk_dialog_add_buttons(GTK_DIALOG(ask), tr("取消", "Cancel"), GTK_RESPONSE_CANCEL,
-                           tr("全部删除", "Delete"), GTK_RESPONSE_ACCEPT, nullptr);
+        "%s", tr("会从皮肤文件夹里删除对应 .kurocat 文件，删除后需要重新导入。",
+           "Selected .kurocat files will be removed from the skins folder.", "Выбранные файлы .kurocat будут удалены из папки скинов."));
+    gtk_dialog_add_buttons(GTK_DIALOG(ask), tr("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
+                           tr("全部删除", "Delete", "Удалить"), GTK_RESPONSE_ACCEPT, nullptr);
     gtk_window_set_title(GTK_WINDOW(ask), "KuroCat");
     gtk_window_set_keep_above(GTK_WINDOW(ask), TRUE);
     int okDel = gtk_dialog_run(GTK_DIALOG(ask));
@@ -1671,9 +1718,10 @@ static void confirmBatchDeleteSkins() {
     }
     if (!failed.empty()) {
         char warnBuf[128];
-        if (en) std::snprintf(warnBuf, sizeof warnBuf, "Deleted %zu, failed %zu.", removed.size(), failed.size());
+        if (lang == kuro_i18n::LANG_EN) std::snprintf(warnBuf, sizeof warnBuf, "Deleted %zu, failed %zu.", removed.size(), failed.size());
+        else if (lang == kuro_i18n::LANG_RU) std::snprintf(warnBuf, sizeof warnBuf, "Удалено: %zu, не удалось: %zu.", removed.size(), failed.size());
         else std::snprintf(warnBuf, sizeof warnBuf, "已删除 %zu 款，有 %zu 款文件未能删除。", removed.size(), failed.size());
-        showMessage(GTK_MESSAGE_WARNING, tr("部分删除失败", "Partial Failure"), warnBuf);
+        showMessage(GTK_MESSAGE_WARNING, tr("部分删除失败", "Partial Failure", "Удалено не всё"), warnBuf);
     }
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
@@ -1683,16 +1731,18 @@ static void confirmDeleteKeyboardSkin(const std::string& id) {
     const KeyboardSkinSpec* kb = g_app->kbLibrary.find(id);
     if (!kb) return;
     GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-        "删除键盘皮肤「%s」？", kb->name.c_str());
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "会从键盘皮肤文件夹里删除这个文件，删除后需要重新导入。");
-    gtk_dialog_add_buttons(GTK_DIALOG(dlg), "取消", GTK_RESPONSE_CANCEL, "删除", GTK_RESPONSE_ACCEPT, nullptr);
+        T("删除键盘皮肤「%s」？", "Delete keyboard skin \"%s\"?", "Удалить скин клавиатуры «%s»?"), kb->name.c_str());
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s",
+        T("会从键盘皮肤文件夹里删除这个文件，删除后需要重新导入。", "The file will be removed from your keyboard skins folder. You'll need to import it again to use it.", "Файл будет удалён из папки скинов клавиатуры. Чтобы снова его использовать, придётся импортировать заново."));
+    gtk_dialog_add_buttons(GTK_DIALOG(dlg), T("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL, T("删除", "Delete", "Удалить"), GTK_RESPONSE_ACCEPT, nullptr);
     gtk_window_set_title(GTK_WINDOW(dlg), "KuroCat");
     gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
     int response = gtk_dialog_run(GTK_DIALOG(dlg));
     gtk_widget_destroy(dlg);
     if (response != GTK_RESPONSE_ACCEPT) return;
     if (!g_app->kbLibrary.remove(id)) {
-        showMessage(GTK_MESSAGE_ERROR, "删除失败", "无法删除 " + KeyboardSkinLibrary::directory() + "/" + id + ".kurokb");
+        const std::string path = KeyboardSkinLibrary::directory() + "/" + id + ".kurokb";
+        showMessage(GTK_MESSAGE_ERROR, T("删除失败", "Delete failed", "Не удалось удалить"), TS("无法删除 " + path, "Couldn't delete " + path, "Не удалось удалить " + path));
         return;
     }
     if (g_app->settings.customKeyboard == id) selectCustomKeyboard(*g_app, "");
@@ -1705,15 +1755,15 @@ static void showSettingsWindow();
 static void refreshSettingsWindow(LinuxApp& app) {
     if (!app.settingsWindow) return;
     app.settingsUpdating = true;
-    bool en = app.settings.isEnglish;
-    auto tr = [&](const char* zh, const char* eng) -> const char* { return en ? eng : zh; };
+    const int lang = kuro_i18n::clampLanguage(app.settings.language);
+    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
 
     if (app.setCoatCombo) {
         gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(app.setCoatCombo));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("经典小黑猫", "Classic Black Cat"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("挖煤暹罗猫", "Siamese Cat"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("经典小黑猫", "Classic Black Cat", "Классический чёрный кот"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"));
         int sel = (int)app.settings.coatTheme;
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), app.skins.skins[i].name.c_str());
@@ -1729,9 +1779,9 @@ static void refreshSettingsWindow(LinuxApp& app) {
     if (app.setKbCombo) {
         app.kbLibrary.reload();
         gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(app.setKbCombo));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("经典奶白暖黄", "Classic Milk White"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("暗夜极客黑", "Midnight Hacker Black"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("复古奶油灰", "Retro Cream Gray"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("经典奶白暖黄", "Classic Milk White", "Классическая молочно-белая"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("暗夜极客黑", "Midnight Hacker Black", "Чёрная «Полночный хакер»"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), tr("复古奶油灰", "Retro Cream Gray", "Ретро кремово-серая"));
         int sel = (int)app.settings.keyboardTheme;
         for (size_t i = 0; i < app.kbLibrary.skins.size(); ++i) {
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKbCombo), app.kbLibrary.skins[i].name.c_str());
@@ -1783,7 +1833,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     }
     if (app.setTabletCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setTabletCombo), app.settings.tabletMode);
     if (app.setObsCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setObsCombo), app.settings.obsCaptureMode);
-    if (app.setLangCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setLangCombo), app.settings.isEnglish ? 1 : 0);
+    if (app.setLangCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setLangCombo), kuro_i18n::clampLanguage(app.settings.language));
     if (app.setSkinsDirLabel) {
         gtk_label_set_text(GTK_LABEL(app.setSkinsDirLabel), abbreviatedSkinsDirText().c_str());
         gtk_widget_set_tooltip_text(app.setSkinsDirLabel, SkinLibrary::dir().c_str());
@@ -1825,12 +1875,12 @@ static void showSettingsWindow() {
         return;
     }
 
-    bool en = app.settings.isEnglish;
-    auto tr = [&](const char* zh, const char* eng) -> const char* { return en ? eng : zh; };
+    const int lang = kuro_i18n::clampLanguage(app.settings.language);
+    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
 
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_name(win, "kuro-settings-win");
-    gtk_window_set_title(GTK_WINDOW(win), tr("KuroCat 设置", "KuroCat Settings"));
+    gtk_window_set_title(GTK_WINDOW(win), tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"));
     int defW = 520, defH = 548;
     GdkRectangle wa = { 0, 0, 1280, 800 };
     if (GdkDisplay* dpy = gdk_display_get_default()) {
@@ -1891,11 +1941,11 @@ static void showSettingsWindow() {
     // Minimal Typographic Header (no logo, no emoji)
     GtkWidget* headerRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget* headerLeft = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    GtkWidget* titleLbl = gtk_label_new(tr("KuroCat 设置", "KuroCat Settings"));
+    GtkWidget* titleLbl = gtk_label_new(tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"));
     gtk_widget_set_halign(titleLbl, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(titleLbl), "kuro-title");
-    std::string activeSkinName = activeSkin(app).name;
-    std::string subStr = en ? ("Active: " + activeSkinName) : ("当前皮肤：" + activeSkinName);
+    std::string activeSkinName = localizedSkinName(activeSkin(app));
+    std::string subStr = TS("当前皮肤：" + activeSkinName, "Active: " + activeSkinName, "Текущий: " + activeSkinName);
     GtkWidget* subLbl = gtk_label_new(subStr.c_str());
     gtk_widget_set_halign(subLbl, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(subLbl), "kuro-sub");
@@ -1941,10 +1991,10 @@ static void showSettingsWindow() {
 
     // Tab 1: Appearance
     {
-        GtkWidget* g = makeTabGrid("appearance", tr("外观", "Appearance"));
+        GtkWidget* g = makeTabGrid("appearance", tr("外观", "Appearance", "Внешний вид"));
         int r = 0;
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("猫咪皮肤", "Cat Skin")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("猫咪皮肤", "Cat Skin", "Скин кота")), 0, r, 1, 1);
         app.setCoatCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setCoatCombo, TRUE);
         g_signal_connect(app.setCoatCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
@@ -1971,7 +2021,7 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setCoatCombo, 1, r, 1, 1);
         GtkWidget* coatActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        app.setDeleteSkinBtn = gtk_button_new_with_label(tr("删除", "Delete"));
+        app.setDeleteSkinBtn = gtk_button_new_with_label(tr("删除", "Delete", "Удалить"));
         gtk_style_context_add_class(gtk_widget_get_style_context(app.setDeleteSkinBtn), "kuro-danger");
         g_signal_connect(app.setDeleteSkinBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             if (!g_app->settings.customSkin.empty()) confirmDeleteSkin(g_app->settings.customSkin);
@@ -1979,7 +2029,7 @@ static void showSettingsWindow() {
         gtk_box_pack_start(GTK_BOX(coatActions), app.setDeleteSkinBtn, FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(g), coatActions, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("皮肤目录", "Skins Dir")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("皮肤目录", "Skins Dir", "Папка скинов")), 0, r, 1, 1);
         app.setSkinsDirLabel = leftLabel(abbreviatedSkinsDirText().c_str());
         gtk_label_set_ellipsize(GTK_LABEL(app.setSkinsDirLabel), PANGO_ELLIPSIZE_MIDDLE);
         gtk_widget_set_hexpand(app.setSkinsDirLabel, TRUE);
@@ -1987,15 +2037,14 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setSkinsDirLabel, 1, r, 1, 1);
 
         GtkWidget* sDirActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-        GtkWidget* chooseDirBtn = gtk_button_new_with_label(tr("选择文件夹…", "Choose…"));
+        GtkWidget* chooseDirBtn = gtk_button_new_with_label(tr("选择文件夹…", "Choose…", "Изменить…"));
         g_signal_connect(chooseDirBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
-            bool en = g_app->settings.isEnglish;
             GtkWidget* dlg = gtk_file_chooser_dialog_new(
-                en ? "Choose Skins Folder" : "选择皮肤文件夹",
+                T("选择皮肤文件夹", "Choose Skins Folder", "Выбрать папку скинов"),
                 g_app->settingsWindow ? GTK_WINDOW(g_app->settingsWindow) : nullptr,
                 GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-                en ? "Cancel" : "取消", GTK_RESPONSE_CANCEL,
-                en ? "Select" : "选择", GTK_RESPONSE_ACCEPT,
+                T("取消", "Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
+                T("选择", "Select", "Выбрать"), GTK_RESPONSE_ACCEPT,
                 nullptr);
             gtk_file_chooser_set_create_folders(GTK_FILE_CHOOSER(dlg), TRUE);
             std::string cur = SkinLibrary::dir();
@@ -2011,22 +2060,22 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_box_pack_start(GTK_BOX(sDirActions), chooseDirBtn, FALSE, FALSE, 0);
 
-        app.setResetSkinsDirBtn = gtk_button_new_with_label(tr("恢复默认", "Reset"));
+        app.setResetSkinsDirBtn = gtk_button_new_with_label(tr("恢复默认", "Reset", "Сбросить"));
         g_signal_connect(app.setResetSkinsDirBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             applySkinsDirectory(*g_app, "");
         }), nullptr);
         gtk_box_pack_start(GTK_BOX(sDirActions), app.setResetSkinsDirBtn, FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(g), sDirActions, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("瞳色切换", "Eye Color")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("瞳色切换", "Eye Color", "Цвет глаз")), 0, r, 1, 1);
         app.setEyeCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setEyeCombo, TRUE);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("经典荧光黄绿", "Neon Chartreuse"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("暹罗宝石蓝", "Siamese Ice Blue"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("琥珀金瞳", "Warm Amber"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("冰晶浅蓝", "Ice Cyan"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("柔和琥珀", "Soft Amber"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("淡金青绿", "Golden Hazel"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("经典荧光黄绿", "Neon Chartreuse", "Неоновый шартрёз"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("暹罗宝石蓝", "Siamese Ice Blue", "Сиамский ледяной голубой"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("琥珀金瞳", "Warm Amber", "Тёплый янтарь"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("冰晶浅蓝", "Ice Cyan", "Ледяной циан"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("柔和琥珀", "Soft Amber", "Мягкий янтарь"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("淡金青绿", "Golden Hazel", "Золотисто-ореховый"));
         g_signal_connect(app.setEyeCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
@@ -2038,7 +2087,7 @@ static void showSettingsWindow() {
             }
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setEyeCombo, 1, r, 1, 1);
-        GtkWidget* editBtn = gtk_button_new_with_label(tr("框选调整", "Edit Box"));
+        GtkWidget* editBtn = gtk_button_new_with_label(tr("框选调整", "Edit Box", "Рамка правки"));
         g_signal_connect(editBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             g_app->settings.isEditMode = !g_app->settings.isEditMode;
             updateInputShape(*g_app);
@@ -2046,7 +2095,7 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), editBtn, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("键盘配色", "Keyboard")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("键盘配色", "Keyboard", "Клавиатура")), 0, r, 1, 1);
         app.setKbCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setKbCombo, TRUE);
         g_signal_connect(app.setKbCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
@@ -2065,9 +2114,9 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setKbCombo, 1, r, 1, 1);
         GtkWidget* kbActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-        GtkWidget* kbBtn = gtk_button_new_with_label(tr("导入键盘…", "Import…"));
+        GtkWidget* kbBtn = gtk_button_new_with_label(tr("导入键盘…", "Import…", "Импорт…"));
         g_signal_connect(kbBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { chooseKeyboardSkinFile(); }), nullptr);
-        app.setDeleteKbBtn = gtk_button_new_with_label(tr("删除", "Delete"));
+        app.setDeleteKbBtn = gtk_button_new_with_label(tr("删除", "Delete", "Удалить"));
         g_signal_connect(app.setDeleteKbBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             if (!g_app->settings.customKeyboard.empty()) confirmDeleteKeyboardSkin(g_app->settings.customKeyboard);
         }), nullptr);
@@ -2075,7 +2124,7 @@ static void showSettingsWindow() {
         gtk_box_pack_start(GTK_BOX(kbActions), app.setDeleteKbBtn, FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(g), kbActions, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("缩放大小", "Pet Scale")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("缩放大小", "Pet Scale", "Размер питомца")), 0, r, 1, 1);
         app.setScaleSlider = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 45.0, 250.0, 1.0);
         gtk_scale_set_draw_value(GTK_SCALE(app.setScaleSlider), FALSE);
         gtk_widget_set_hexpand(app.setScaleSlider, TRUE);
@@ -2093,7 +2142,7 @@ static void showSettingsWindow() {
         app.setScaleLabel = gtk_label_new("100%");
         gtk_grid_attach(GTK_GRID(g), app.setScaleLabel, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("朝向角度", "Rotation")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("朝向角度", "Rotation", "Поворот")), 0, r, 1, 1);
         app.setRotSlider = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -180.0, 180.0, 1.0);
         gtk_scale_set_draw_value(GTK_SCALE(app.setRotSlider), FALSE);
         gtk_widget_set_hexpand(app.setRotSlider, TRUE);
@@ -2115,7 +2164,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setRotSlider, 1, r, 1, 1);
         GtkWidget* rotBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         app.setRotLabel = gtk_label_new("0\xC2\xB0");
-        GtkWidget* rotZeroBtn = gtk_button_new_with_label(tr("归零", "0\xC2\xB0"));
+        GtkWidget* rotZeroBtn = gtk_button_new_with_label(tr("归零", "0\xC2\xB0", "0\xC2\xB0"));
         g_signal_connect(rotZeroBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             g_app->settings.rotationDeg = 0.0f;
             g_app->settings.save();
@@ -2128,7 +2177,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), rotBox, 2, r++, 1, 1);
 
         GtkWidget* optRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-        app.setFlipChk = gtk_check_button_new_with_label(tr("水平翻转", "Flip Horizontal"));
+        app.setFlipChk = gtk_check_button_new_with_label(tr("水平翻转", "Flip Horizontal", "Отразить по горизонтали"));
         g_signal_connect(app.setFlipChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.flipHorizontal = gtk_toggle_button_get_active(b);
@@ -2136,14 +2185,14 @@ static void showSettingsWindow() {
             updateInputShape(*g_app);
             if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
         }), nullptr);
-        app.setOutlineChk = gtk_check_button_new_with_label(tr("白色贴纸描边", "White Sticker Outline"));
+        app.setOutlineChk = gtk_check_button_new_with_label(tr("白色贴纸描边", "White Sticker Outline", "Белая обводка (как у стикера)"));
         g_signal_connect(app.setOutlineChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.whiteOutline = gtk_toggle_button_get_active(b);
             g_app->settings.save();
             if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
         }), nullptr);
-        GtkWidget* resetBtn = gtk_button_new_with_label(tr("重置位置与朝向", "Reset Pose"));
+        GtkWidget* resetBtn = gtk_button_new_with_label(tr("重置位置与朝向", "Reset Pose", "Сбросить позу"));
         g_signal_connect(resetBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             g_app->settings.scale = 1.0f;
             g_app->settings.rotationDeg = 0.0f;
@@ -2161,16 +2210,16 @@ static void showSettingsWindow() {
 
     // Tab 2: Interaction
     {
-        GtkWidget* g = makeTabGrid("interaction", tr("互动", "Interaction"));
+        GtkWidget* g = makeTabGrid("interaction", tr("互动", "Interaction", "Взаимодействие"));
         int r = 0;
 
-        app.setDragAnimChk = gtk_check_button_new_with_label(tr("拎起拖拽动画", "Scruff-Drag Lift Animation"));
+        app.setDragAnimChk = gtk_check_button_new_with_label(tr("拎起拖拽动画", "Scruff-Drag Lift Animation", "Анимация «за шкирку» при перетаскивании"));
         g_signal_connect(app.setDragAnimChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.enableDragAnimation = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        app.setAngerChk = gtk_check_button_new_with_label(tr("高速打字生气表情", "Angry Expression on Fast Typing"));
+        app.setAngerChk = gtk_check_button_new_with_label(tr("高速打字生气表情", "Angry Expression on Fast Typing", "Злая мордочка при быстром наборе"));
         g_signal_connect(app.setAngerChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.enableAnger = gtk_toggle_button_get_active(b);
@@ -2179,7 +2228,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setDragAnimChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setAngerChk, 1, r++, 2, 1);
 
-        app.setPetChk = gtk_check_button_new_with_label(tr("摸猫互动与咕噜特效", "Petting & Purr Sparkles"));
+        app.setPetChk = gtk_check_button_new_with_label(tr("摸猫互动与咕噜特效", "Petting & Purr Sparkles", "Поглаживание и искорки мурчания"));
         g_signal_connect(app.setPetChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.petInteraction = gtk_toggle_button_get_active(b);
@@ -2187,13 +2236,13 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setPetChk, 0, r++, 3, 1);
 
-        app.setBadgesChk = gtk_check_button_new_with_label(tr("显示按键气泡", "Show Keyboard Key Badges"));
+        app.setBadgesChk = gtk_check_button_new_with_label(tr("显示按键气泡", "Show Keyboard Key Badges", "Показывать пузырьки клавиш"));
         g_signal_connect(app.setBadgesChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.showKeyBadges = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        app.setMouseBadgesChk = gtk_check_button_new_with_label(tr("显示鼠标点击", "Show Mouse Click Badges"));
+        app.setMouseBadgesChk = gtk_check_button_new_with_label(tr("显示鼠标点击", "Show Mouse Click Badges", "Показывать подсказки кликов мыши"));
         g_signal_connect(app.setMouseBadgesChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.showMouseBadges = gtk_toggle_button_get_active(b);
@@ -2202,14 +2251,14 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setBadgesChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setMouseBadgesChk, 1, r++, 2, 1);
 
-        app.setLegendsChk = gtk_check_button_new_with_label(tr("显示键盘字符", "Show Keycap Legends"));
+        app.setLegendsChk = gtk_check_button_new_with_label(tr("显示键盘字符", "Show Keycap Legends", "Показывать символы на клавишах"));
         g_signal_connect(app.setLegendsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.showKeyLegends = gtk_toggle_button_get_active(b);
             g_app->settings.save();
             if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
         }), nullptr);
-        app.setMarqueeChk = gtk_check_button_new_with_label(tr("键盘跑马灯流光", "Keyboard RGB Marquee"));
+        app.setMarqueeChk = gtk_check_button_new_with_label(tr("键盘跑马灯流光", "Keyboard RGB Marquee", "RGB-подсветка клавиатуры"));
         g_signal_connect(app.setMarqueeChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.keyboardMarquee = gtk_toggle_button_get_active(b);
@@ -2218,7 +2267,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setLegendsChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setMarqueeChk, 1, r++, 2, 1);
 
-        app.setLevelKeyboardChk = gtk_check_button_new_with_label(tr("键盘水平摆放", "Level Keyboard"));
+        app.setLevelKeyboardChk = gtk_check_button_new_with_label(tr("键盘水平摆放", "Level Keyboard", "Ровная клавиатура"));
         g_signal_connect(app.setLevelKeyboardChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.levelKeyboard = gtk_toggle_button_get_active(b);
@@ -2228,13 +2277,13 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setLevelKeyboardChk, 0, r++, 3, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("多键打字方式", "Multi-Key Typing")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("多键打字方式", "Multi-Key Typing", "Набор несколькими клавишами")), 0, r, 1, 1);
         app.setTypingLimbCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setTypingLimbCombo, TRUE);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("后脚 + 尾巴（3键后脚 / 4键尾巴）", "Hind Foot + Tail (3-Key / 4-Key)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("用第三只脚打字（仅后脚）", "3rd Hind Foot Only"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("用尾巴打字（仅尾巴）", "Tail Typing Only"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("只用两只爪爪打字", "Two Front Paws Only"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("后脚 + 尾巴（3键后脚 / 4键尾巴）", "Hind Foot + Tail (3-Key / 4-Key)", "Задняя лапа + хвост (3 клавиши / 4 клавиши)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("用第三只脚打字（仅后脚）", "3rd Hind Foot Only", "Только задняя лапа"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("用尾巴打字（仅尾巴）", "Tail Typing Only", "Только хвост"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTypingLimbCombo), tr("只用两只爪爪打字", "Two Front Paws Only", "Только две передние лапы"));
         g_signal_connect(app.setTypingLimbCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
@@ -2246,12 +2295,12 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setTypingLimbCombo, 1, r++, 2, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("数位板模式", "Tablet Mode")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("数位板模式", "Tablet Mode", "Режим планшета")), 0, r, 1, 1);
         app.setTabletCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setTabletCombo, TRUE);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("自动检测（连接数位板时自动切换）", "Auto-Detect (Switch When Connected)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("始终显示数位板与触控笔", "Always Show Tablet & Stylus"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("始终显示鼠标", "Always Show Mouse"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("自动检测（连接数位板时自动切换）", "Auto-Detect (Switch When Connected)", "Автоопределение (при подключении)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("始终显示数位板与触控笔", "Always Show Tablet & Stylus", "Всегда показывать планшет и стилус"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTabletCombo), tr("始终显示鼠标", "Always Show Mouse", "Всегда показывать мышь"));
         g_signal_connect(app.setTabletCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
@@ -2266,16 +2315,16 @@ static void showSettingsWindow() {
 
     // Tab 3: System
     {
-        GtkWidget* g = makeTabGrid("system", tr("系统", "System"));
+        GtkWidget* g = makeTabGrid("system", tr("系统", "System", "Система"));
         int r = 0;
 
-        app.setTopmostChk = gtk_check_button_new_with_label(tr("窗口置顶显示", "Always On Top"));
+        app.setTopmostChk = gtk_check_button_new_with_label(tr("窗口置顶显示", "Always On Top", "Поверх всех окон"));
         g_signal_connect(app.setTopmostChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.alwaysOnTop = gtk_toggle_button_get_active(b);
             applyWindowScaleAndPos(*g_app, false);
         }), nullptr);
-        app.setAutohideChk = gtk_check_button_new_with_label(tr("全屏应用时自动隐藏", "Auto-Hide in Fullscreen"));
+        app.setAutohideChk = gtk_check_button_new_with_label(tr("全屏应用时自动隐藏", "Auto-Hide in Fullscreen", "Скрывать в полноэкранном режиме"));
         g_signal_connect(app.setAutohideChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.autoHideFullscreen = gtk_toggle_button_get_active(b);
@@ -2289,14 +2338,14 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setTopmostChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setAutohideChk, 1, r++, 2, 1);
 
-        app.setClickThroughChk = gtk_check_button_new_with_label(tr("完全鼠标穿透 (Alt 临时解锁)", "Full Click-Through (Hold Alt)"));
+        app.setClickThroughChk = gtk_check_button_new_with_label(tr("完全鼠标穿透 (Alt 临时解锁)", "Full Click-Through (Hold Alt)", "Полностью пропускать клики (зажмите Alt)"));
         g_signal_connect(app.setClickThroughChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.fullClickThrough = gtk_toggle_button_get_active(b);
             updateInputShape(*g_app);
             g_app->settings.save();
         }), nullptr);
-        app.setAutostartChk = gtk_check_button_new_with_label(tr("开机自动启动", "Launch at Login"));
+        app.setAutostartChk = gtk_check_button_new_with_label(tr("开机自动启动", "Launch at Login", "Запускать при входе в систему"));
         g_signal_connect(app.setAutostartChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             setAutoStartEnabled(gtk_toggle_button_get_active(b));
@@ -2304,7 +2353,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setClickThroughChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setAutostartChk, 1, r++, 2, 1);
 
-        app.setAutoHeadphonesChk = gtk_check_button_new_with_label(tr("听歌自动戴耳机（音乐/媒体播放器）", "Auto Headphones on Music"));
+        app.setAutoHeadphonesChk = gtk_check_button_new_with_label(tr("听歌自动戴耳机（音乐/媒体播放器）", "Auto Headphones on Music", "Наушники, когда играет музыка"));
         g_signal_connect(app.setAutoHeadphonesChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.autoHeadphonesOnMusic = gtk_toggle_button_get_active(b);
@@ -2313,7 +2362,7 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setAutoHeadphonesChk, 0, r++, 3, 1);
 
-        app.setHighFpsChk = gtk_check_button_new_with_label(tr("高帧率 60fps（电脑卡顿时请关闭）", "High FPS 60fps"));
+        app.setHighFpsChk = gtk_check_button_new_with_label(tr("高帧率 60fps（电脑卡顿时请关闭）", "High FPS 60fps", "Высокая частота кадров (60 fps)"));
         g_signal_connect(app.setHighFpsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.highFrameRate = gtk_toggle_button_get_active(b);
@@ -2321,12 +2370,12 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setHighFpsChk, 0, r++, 3, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("OBS 直播模式", "OBS Capture")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("OBS 直播模式", "OBS Capture", "Захват в OBS")), 0, r, 1, 1);
         app.setObsCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setObsCombo, TRUE);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("关闭（正常悬浮）", "Off (Normal Overlay)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("OBS 透明窗口捕获", "OBS Transparent Window"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("OBS 绿幕模式 (#00FF00)", "OBS Green Screen"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("关闭（正常悬浮）", "Off (Normal Overlay)", "Выкл. (обычное окно поверх)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("OBS 透明窗口捕获", "OBS Transparent Window", "OBS: прозрачное окно"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setObsCombo), tr("OBS 绿幕模式 (#00FF00)", "OBS Green Screen", "OBS: хромакей"));
         g_signal_connect(app.setObsCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
@@ -2339,7 +2388,7 @@ static void showSettingsWindow() {
             }
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setObsCombo, 1, r, 1, 1);
-        app.setObsHideChk = gtk_check_button_new_with_label(tr("后台隐藏桌面", "Hide Desktop"));
+        app.setObsHideChk = gtk_check_button_new_with_label(tr("后台隐藏桌面", "Hide Desktop", "Скрыть на рабочем столе"));
         g_signal_connect(app.setObsHideChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.obsHideDesktop = gtk_toggle_button_get_active(b);
@@ -2348,15 +2397,18 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setObsHideChk, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("界面语言", "Language")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("界面语言", "Language", "Язык / Language")), 0, r, 1, 1);
         app.setLangCombo = gtk_combo_box_text_new();
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setLangCombo), "简体中文");
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setLangCombo), "English");
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setLangCombo), "Русский");
         g_signal_connect(app.setLangCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
-            bool newEn = (gtk_combo_box_get_active(cb) == 1);
-            if (newEn != g_app->settings.isEnglish) {
-                g_app->settings.isEnglish = newEn;
+            int active = gtk_combo_box_get_active(cb);
+            int newLang = kuro_i18n::clampLanguage(active);
+            if (active >= 0 && newLang != g_app->settings.language) {
+                g_app->settings.language = newLang;
+                kuro_i18n::currentLanguage() = newLang;
                 g_app->settings.save();
                 if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
                 GtkWidget* old = g_app->settingsWindow;
@@ -2366,12 +2418,12 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setLangCombo, 1, r, 1, 1);
         GtkWidget* dirsBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        GtkWidget* sDirBtn = gtk_button_new_with_label(tr("皮肤目录", "Skins"));
+        GtkWidget* sDirBtn = gtk_button_new_with_label(tr("皮肤目录", "Skins", "Скины"));
         g_signal_connect(sDirBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             SkinLibrary::ensureDir();
             openUrlInBrowser(SkinLibrary::dir());
         }), nullptr);
-        GtkWidget* kDirBtn = gtk_button_new_with_label(tr("键盘目录", "Keyboards"));
+        GtkWidget* kDirBtn = gtk_button_new_with_label(tr("键盘目录", "Keyboards", "Клавиатуры"));
         g_signal_connect(kDirBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
             KeyboardSkinLibrary::ensureDir();
             openUrlInBrowser(KeyboardSkinLibrary::directory());
@@ -2385,14 +2437,14 @@ static void showSettingsWindow() {
     GtkWidget* sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_box_pack_start(GTK_BOX(outer), sep, FALSE, FALSE, 2);
     GtkWidget* footerRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    app.setBatchDeleteSkinBtn = gtk_button_new_with_label(tr("批量删除皮肤", "Batch Delete"));
+    app.setBatchDeleteSkinBtn = gtk_button_new_with_label(tr("批量删除皮肤", "Batch Delete", "Удалить несколько"));
     gtk_style_context_add_class(gtk_widget_get_style_context(app.setBatchDeleteSkinBtn), "kuro-danger");
     g_signal_connect(app.setBatchDeleteSkinBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
         confirmBatchDeleteSkins();
     }), nullptr);
     gtk_box_pack_start(GTK_BOX(footerRow), app.setBatchDeleteSkinBtn, FALSE, FALSE, 0);
 
-    GtkWidget* importBtn = gtk_button_new_with_label(tr("导入皮肤…", "Import Skin…"));
+    GtkWidget* importBtn = gtk_button_new_with_label(tr("导入皮肤…", "Import Skin…", "Импортировать скин…"));
     gtk_style_context_add_class(gtk_widget_get_style_context(importBtn), "kuro-primary");
     g_signal_connect(importBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { showDressingRoom(); }), nullptr);
     gtk_box_pack_end(GTK_BOX(footerRow), importBtn, FALSE, FALSE, 0);
@@ -2407,9 +2459,9 @@ static void showChangelogDialog() {
     if (!g_app) return;
     g_app->settings.lastSeenChangelogVersion = APP_VERSION;
     g_app->settings.save();
-    bool en = g_app->settings.isEnglish;
-    auto tr = [&](const char* zh, const char* eng) -> const char* { return en ? eng : zh; };
-    std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v")) + APP_VERSION + (en ? "" : " 更新日志");
+    const int lang = kuro_i18n::clampLanguage(g_app->settings.language);
+    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
+    std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
         "欢迎使用 KuroCat v1.6.0！本次核心升级：\n\n"
         "• 12 部位「一叠透明纸」像素图层引擎：支持工坊全可见区直绘、裁剪蒙版、透明锁、混合模式与选区变换。\n"
@@ -2420,14 +2472,19 @@ static void showChangelogDialog() {
         "• 12-Part Transparent Pixel Layer Engine: full-area painting, clipping masks, alpha lock, blend modes & selections in Skin Workshop.\n"
         "• True 3D Spherical Head + Curved Limb/Tail Warps: cached 3D head turns and Bezier strips, plus direct custom irises, nose & mouth.\n"
         "• Unoccluded Paws: hand-painted paw tips & sitting hind paws render directly without default color cuffs/pads covering them.\n"
-        "• Full-Bleed Workshop & Floating Pet: enlarged painting studio, draggable/resizable preview & .kurocat v2 support."
+        "• Full-Bleed Workshop & Floating Pet: enlarged painting studio, draggable/resizable preview & .kurocat v2 support.",
+        "Добро пожаловать в KuroCat v1.6.0! Что нового:\n\n"
+        "• Движок пиксельных слоёв на 12 частей («стопка прозрачных листов»): рисование по всей видимой области, обтравочные маски, блокировка прозрачности, режимы наложения и трансформация выделения в мастерской скинов.\n"
+        "• Настоящая 3D-голова на сфере + изгибающиеся текстуры лап и хвоста: с кешем, поворот головы, дыхание и сон выглядят естественно; можно рисовать свои глаза, нос и рот.\n"
+        "• Лапки без перекрытий: нарисованные кончики лап и задние лапки сидящего кота больше не закрываются стандартными цветными пятнами.\n"
+        "• Большой холст в мастерской и плавающий кот: просторная мастерская, превью кота можно двигать и масштабировать, поддержка .kurocat v2."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
         "%s", heading.c_str());
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", body.c_str());
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开皮肤工坊", "Open Skin Workshop"), GTK_RESPONSE_ACCEPT);
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("知道了", "Got It"), GTK_RESPONSE_CLOSE);
+    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开皮肤工坊", "Open Skin Workshop", "Открыть мастерскую скинов"), GTK_RESPONSE_ACCEPT);
+    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("知道了", "Got It", "Понятно"), GTK_RESPONSE_CLOSE);
     g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint resp, gpointer) {
         if (resp == GTK_RESPONSE_ACCEPT) openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
         gtk_widget_destroy(GTK_WIDGET(d));
@@ -2452,20 +2509,21 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
     };
 
-    bool en = app.settings.isEnglish;
-    auto tr = [&](const char* zh, const char* eng) -> const char* { return en ? eng : zh; };
+    const int lang = kuro_i18n::clampLanguage(app.settings.language);
+    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
 
     addDisabled(app.input.statusText());
-    addDisabled(en
-        ? ("Today " + std::to_string(app.input.totalKeystrokesToday)
-            + "  ·  KPM " + std::to_string(app.input.currentKPM())
-            + "  ·  Pets " + std::to_string(app.physics.totalPetSessions))
-        : ("今日击键 " + std::to_string(app.input.totalKeystrokesToday)
-            + "  ·  KPM " + std::to_string(app.input.currentKPM())
-            + "  ·  摸猫 " + std::to_string(app.physics.totalPetSessions) + " 次"));
+    {
+        const std::string today = std::to_string(app.input.totalKeystrokesToday);
+        const std::string kpm = std::to_string(app.input.currentKPM());
+        const std::string pets = std::to_string(app.physics.totalPetSessions);
+        addDisabled(TS("今日击键 " + today + "  ·  KPM " + kpm + "  ·  摸猫 " + pets + " 次",
+                       "Today " + today + "  ·  KPM " + kpm + "  ·  Pets " + pets,
+                       "Сегодня " + today + "  ·  KPM " + kpm + "  ·  Погладили " + pets));
+    }
     addSep();
 
-    addAction(app.isVisible ? tr("隐藏桌宠", "Hide Pet") : tr("显示桌宠", "Show Pet"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction(app.isVisible ? tr("隐藏桌宠", "Hide Pet", "Скрыть питомца") : tr("显示桌宠", "Show Pet", "Показать питомца"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         g_app->isVisible = !g_app->isVisible;
         g_app->hiddenByFullscreen = false;
         if (g_app->isVisible) gtk_widget_show(g_app->window);
@@ -2493,10 +2551,10 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
             }), (gpointer)(intptr_t)c);
             gtk_menu_shell_append(GTK_MENU_SHELL(sub), it);
         };
-        addCoat(tr("经典小黑猫 (原版)", "Classic Black Cat"), CatCoatTheme::ClassicBlack);
-        addCoat(tr("挖煤暹罗猫", "Siamese Cat"), CatCoatTheme::Siamese);
-        addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair"), CatCoatTheme::Shorthair);
-        addCoat(tr("橘白猫", "Orange & White Cat"), CatCoatTheme::OrangeWhite);
+        addCoat(tr("经典小黑猫 (原版)", "Classic Black Cat", "Классический чёрный кот"), CatCoatTheme::ClassicBlack);
+        addCoat(tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"), CatCoatTheme::Siamese);
+        addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"), CatCoatTheme::Shorthair);
+        addCoat(tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"), CatCoatTheme::OrangeWhite);
         if (!app.skins.skins.empty()) gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
         for (const SkinSpec& s : app.skins.skins) {
             GtkWidget* it = gtk_check_menu_item_new_with_label(s.name.c_str());
@@ -2518,39 +2576,39 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
                 }), nullptr);
                 gtk_menu_shell_append(GTK_MENU_SHELL(delSub), di);
             }
-            GtkWidget* delParent = gtk_menu_item_new_with_label(tr("删除已导入皮肤…", "Delete Imported Skin…"));
+            GtkWidget* delParent = gtk_menu_item_new_with_label(tr("删除已导入皮肤…", "Delete Imported Skin…", "Удалить импортированный скин…"));
             gtk_menu_item_set_submenu(GTK_MENU_ITEM(delParent), delSub);
             gtk_menu_shell_append(GTK_MENU_SHELL(sub), delParent);
 
-            GtkWidget* batchDelItem = gtk_menu_item_new_with_label(tr("📦 批量删除皮肤…", "📦 Batch Delete Skins…"));
+            GtkWidget* batchDelItem = gtk_menu_item_new_with_label(tr("📦 批量删除皮肤…", "📦 Batch Delete Skins…", "📦 Удалить несколько скинов…"));
             g_signal_connect(batchDelItem, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) { confirmBatchDeleteSkins(); }), nullptr);
             gtk_menu_shell_append(GTK_MENU_SHELL(sub), batchDelItem);
         }
-        GtkWidget* importItem = gtk_menu_item_new_with_label(tr("导入皮肤 / 换装间…", "Import Skin / Wardrobe…"));
+        GtkWidget* importItem = gtk_menu_item_new_with_label(tr("导入皮肤 / 换装间…", "Import Skin / Wardrobe…", "Импорт скина / гардероб…"));
         g_signal_connect(importItem, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) { showDressingRoom(); }), nullptr);
         gtk_menu_shell_append(GTK_MENU_SHELL(sub), importItem);
 
-        GtkWidget* subWorkshopItem = gtk_menu_item_new_with_label(tr("打开皮肤工坊…", "Open Skin Workshop…"));
+        GtkWidget* subWorkshopItem = gtk_menu_item_new_with_label(tr("打开皮肤工坊…", "Open Skin Workshop…", "Открыть мастерскую скинов…"));
         g_signal_connect(subWorkshopItem, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
             openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
         }), nullptr);
         gtk_menu_shell_append(GTK_MENU_SHELL(sub), subWorkshopItem);
 
-        GtkWidget* parent = gtk_menu_item_new_with_label(tr("猫咪皮肤 🐱", "Cat Skin 🐱"));
+        GtkWidget* parent = gtk_menu_item_new_with_label(tr("猫咪皮肤 🐱", "Cat Skin 🐱", "Скин кота 🐱"));
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(parent), sub);
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
     }
 
-    addAction(tr("🎨 皮肤工坊（制作皮肤）…", "🎨 Skin Workshop (Create Skins)…"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction(tr("🎨 皮肤工坊（制作皮肤）…", "🎨 Skin Workshop (Create Skins)…", "🎨 Мастерская скинов (создать свой)…"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
     }));
 
-    addAction(tr("🌐 软件官网 (kurocat.cc)", "🌐 Website (kurocat.cc)"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction(tr("🌐 软件官网 (kurocat.cc)", "🌐 Website (kurocat.cc)", "🌐 Сайт (kurocat.cc)"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         openUrlInBrowser("https://kurocat.cc");
     }));
 
     {
-        GtkWidget* lvlItem = gtk_check_menu_item_new_with_label(tr("键盘水平摆放", "Level Keyboard"));
+        GtkWidget* lvlItem = gtk_check_menu_item_new_with_label(tr("键盘水平摆放", "Level Keyboard", "Ровная клавиатура"));
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(lvlItem), app.settings.levelKeyboard);
         g_signal_connect(lvlItem, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* item, gpointer) {
             g_app->settings.levelKeyboard = gtk_check_menu_item_get_active(item);
@@ -2562,21 +2620,21 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), lvlItem);
     }
 
-    addAction(tr("⚙️ 设置…", "⚙️ Settings…"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction(tr("⚙️ 设置…", "⚙️ Settings…", "⚙️ Настройки…"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         showSettingsWindow();
     }));
 
     addSep();
     {
-        std::string clLbl = std::string(tr("✨ 更新日志 (v", "✨ What's New (v")) + APP_VERSION + ")";
+        std::string clLbl = std::string(tr("✨ 更新日志 (v", "✨ What's New (v", "✨ Что нового (v")) + APP_VERSION + ")";
         addAction(clLbl.c_str(), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
             showChangelogDialog();
         }));
     }
     if (!app.availableUpdateVersion.empty()) {
         std::string lbl = app.isUpdating
-            ? (std::string(tr("⏳ 正在下载更新 ", "⏳ Downloading update ")) + app.availableUpdateVersion + "...")
-            : (std::string(tr("🆕 发现新版本 ", "🆕 Update Available ")) + app.availableUpdateVersion);
+            ? (std::string(tr("⏳ 正在下载更新 ", "⏳ Downloading update ", "⏳ Загрузка обновления ")) + app.availableUpdateVersion + "...")
+            : (std::string(tr("🆕 发现新版本 ", "🆕 Update Available ", "🆕 Доступно обновление ")) + app.availableUpdateVersion);
         if (app.isUpdating) {
             GtkWidget* item = gtk_menu_item_new_with_label(lbl.c_str());
             gtk_widget_set_sensitive(item, FALSE);
@@ -2587,17 +2645,17 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
             }));
         }
     } else if (app.isCheckingUpdates) {
-        GtkWidget* item = gtk_menu_item_new_with_label(tr("⏳ 正在检查更新...", "⏳ Checking for Updates..."));
+        GtkWidget* item = gtk_menu_item_new_with_label(tr("⏳ 正在检查更新...", "⏳ Checking for Updates...", "⏳ Проверка обновлений..."));
         gtk_widget_set_sensitive(item, FALSE);
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     } else {
-        std::string lbl = std::string(tr("检查更新 (当前 v", "Check for Updates (v")) + APP_VERSION + ")";
+        std::string lbl = std::string(tr("检查更新 (当前 v", "Check for Updates (v", "Проверить обновления (v")) + APP_VERSION + ")";
         addAction(lbl.c_str(), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
             startAsyncUpdateCheck(true, 0);
         }));
     }
     addSep();
-    addAction(tr("退出 KuroCat", "Quit KuroCat"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction(tr("退出 KuroCat", "Quit KuroCat", "Выйти из KuroCat"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         releaseSingleInstance();
         gtk_main_quit();
     }));
@@ -3416,7 +3474,7 @@ int main(int argc, char** argv) {
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     if (GdkPixbuf* pb = createCatTrayPixbuf()) {
         app.trayIcon = gtk_status_icon_new_from_pixbuf(pb);
-        gtk_status_icon_set_tooltip_text(app.trayIcon, "KuroCat 黑猫键盘桌宠 (右键设置)");
+        gtk_status_icon_set_tooltip_text(app.trayIcon, T("KuroCat 黑猫键盘桌宠 (右键设置)", "KuroCat Desktop Pet (right-click for settings)", "KuroCat — питомец-котик (ПКМ — настройки)"));
         g_signal_connect(app.trayIcon, "popup-menu", G_CALLBACK(+[](GtkStatusIcon*, guint, guint, gpointer) {
             showPopupMenu(*g_app, nullptr);
         }), nullptr);

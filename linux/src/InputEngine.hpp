@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include "../../shared/UiLanguage.hpp"
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -75,10 +76,10 @@ public:
     }
 
     std::string statusText() const {
-        if (isEvdevActive && isXI2Active) return "🟢 硬件全状态监听中 (evdev + XInput2)";
-        if (isEvdevActive) return "🟢 内核硬件监听中 (evdev Wayland/X11)";
-        if (isXI2Active) return "🟢 全局原始监听中 (XInput2 打字/游戏)";
-        return "⚠️ Wayland 需加入 input 组以全局监听";
+        if (isEvdevActive && isXI2Active) return kuro_i18n::tr("🟢 硬件全状态监听中 (evdev + XInput2)", "🟢 Hardware input active (evdev + XInput2)", "🟢 Аппаратный ввод активен (evdev + XInput2)");
+        if (isEvdevActive) return kuro_i18n::tr("🟢 内核硬件监听中 (evdev Wayland/X11)", "🟢 Kernel input active (evdev Wayland/X11)", "🟢 Ввод через ядро активен (evdev Wayland/X11)");
+        if (isXI2Active) return kuro_i18n::tr("🟢 全局原始监听中 (XInput2 打字/游戏)", "🟢 Global raw input active (XInput2 typing/games)", "🟢 Глобальный raw-ввод активен (XInput2: набор и игры)");
+        return kuro_i18n::tr("⚠️ Wayland 需加入 input 组以全局监听", "⚠️ On Wayland, join the input group for global monitoring", "⚠️ В Wayland добавьте пользователя в группу input для глобального отслеживания");
     }
 
     /// Drains queued events from background input threads and updates mouse velocity on main 60Hz loop.
