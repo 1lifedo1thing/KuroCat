@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem!
     private var overlayWindow: OverlayWindow!
+    private var outsideClickMonitors: [Any] = []
     private var renderTimer: Timer?
     private var renderCadence: RenderCadence = .paused
     private var windowWatchdogTimer: Timer?
@@ -79,6 +80,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         overlayWindow = OverlayWindow()
         overlayWindow.orderFrontRegardless()
+        let outsideClickMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] _ in
+            self?.overlayWindow.catView.dismissEditBox()
+        }) {
+            outsideClickMonitors.append(monitor)
+        }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] event in
+            if let self, event.window !== self.overlayWindow {
+                self.overlayWindow.catView.dismissEditBox()
+            }
+            return event
+        }) {
+            outsideClickMonitors.append(monitor)
+        }
 
         let catView = overlayWindow.catView
         catView.onRequestPermission = { [weak self] in
@@ -141,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        outsideClickMonitors.forEach(NSEvent.removeMonitor)
+        outsideClickMonitors.removeAll()
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
         renderTimer?.invalidate()

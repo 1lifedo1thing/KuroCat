@@ -108,7 +108,7 @@ private struct RenderedPose {
         let asleep = physics.sleepiness >= 0.95
         let usesDouniDesk = (skin.renderStyle == .douni || skin.renderStyle == .beagle)
         let keyboardVisible = usesDouniDesk ? (loaf < 0.99 && scruff < 0.99) : (scruff * 2.6 < 0.99)
-        marqueeBucket = (settings.keyboardMarquee && keyboardVisible)
+        marqueeBucket = (settings.showsKeyboardMarquee && keyboardVisible)
             ? CatRenderer.marqueeBucket(phase: physics.marqueePhase, asleep: asleep)
             : -1
 
@@ -330,7 +330,7 @@ final class CatCanvasView: NSView {
 
         if physics.sleepiness >= 0.95,
            CatRenderer.canSplitLayers(physics: physics, skin: skin),
-           settings.keyboardMarquee,
+           settings.showsKeyboardMarquee,
            !currentPose.hasEffects {
             let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
             let needRebuild: Bool = {
@@ -407,6 +407,13 @@ final class CatCanvasView: NSView {
         let totalCanvasH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
         let localY = (frame.maxY - screenPt.y) / frame.height * totalCanvasH - CatCanvasView.contentTopInset
         return CGPoint(x: localX, y: localY)
+    }
+
+    func dismissEditBox() {
+        guard CatSettings.shared.isEditMode, !isDraggingOrResizing else { return }
+        CatSettings.shared.isEditMode = false
+        needsDisplay = true
+        updateHoverAndClickThrough()
     }
 
     /// Updates smart click-through, cursor shape, and head petting strokes.
@@ -554,8 +561,7 @@ final class CatCanvasView: NSView {
                     return
                 }
                 if hit < 0 {
-                    CatSettings.shared.isEditMode = false
-                    needsDisplay = true
+                    dismissEditBox()
                     return
                 }
             }
@@ -1552,6 +1558,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var whiteOutlineSwitch: KuroSwitchControl?
     private var flipSwitch: KuroSwitchControl?
     private var angerSwitch: KuroSwitchControl?
+    private var alwaysHuntSwitch: KuroSwitchControl?
     private var dragAnimSwitch: KuroSwitchControl?
     private var badgesSwitch: KuroSwitchControl?
     private var mouseBadgesSwitch: KuroSwitchControl?
@@ -1891,7 +1898,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(makeBtn(tr("重置位置", "Reset", "Сбросить"), variant: .secondary, action: #selector(onTapResetPose), frame: NSRect(x: 386, y: r7 + 8, width: 78, height: 24)))
             }
         } else if activeTab == 1 {
-            addCard(rows: 10) { card, rh in
+            addCard(rows: 11) { card, rh in
                 card.addSubview(makeLabel(tr("拎起拖拽动画", "Scruff-Drag Lift Animation", "Анимация «за шкирку» при перетаскивании"), yPos: 3, width: 360))
                 let dragSw = makeSwitch(s.enableDragAnimation, action: #selector(onToggleDragAnim), yPos: 3)
                 card.addSubview(dragSw); dragAnimSwitch = dragSw
@@ -1972,6 +1979,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 tabP.target = self
                 tabP.action = #selector(onTabletSelected)
                 card.addSubview(tabP); tabletPopup = tabP
+                addRowDivider(card, yPos: r9 + rh)
+
+                let r10 = 3 + rh * 10
+                card.addSubview(makeLabel(tr("始终保持狩猎姿态", "Always Stay in Hunting Pose", "Всегда в охотничьей позе"), yPos: r10, width: 360))
+                let huntSw = makeSwitch(s.alwaysHunt, action: #selector(onToggleAlwaysHunt), yPos: r10)
+                card.addSubview(huntSw); alwaysHuntSwitch = huntSw
             }
         } else {
             addCard(rows: 9) { card, rh in
@@ -2300,6 +2313,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func onToggleAutoHide() {
         CatSettings.shared.autoHideFullscreen = (autoHideSwitch?.isOn == true)
         onAutoHideChanged?()
+    }
+
+    @objc private func onToggleAlwaysHunt() {
+        CatSettings.shared.alwaysHunt = (alwaysHuntSwitch?.isOn == true)
+        onSettingsChanged?()
     }
 
     @objc private func onToggleAutoHeadphones() {
