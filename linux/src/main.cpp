@@ -3406,8 +3406,11 @@ static std::string layoutKeyBadge(PhysicalKey key, uint16_t keycode) {
     Display* xDisplay = gdk_x11_display_get_xdisplay(display);
     XkbStateRec state = {};
     if (XkbGetState(xDisplay, XkbUseCoreKbd, &state) != Success) return {};
-    const KeySym symbol = XkbKeycodeToKeysym(xDisplay, static_cast<KeyCode>(keycode), state.group, 0);
-    const gunichar character = gdk_keyval_to_unicode(static_cast<guint>(symbol));
+    guint keyval = 0;
+    // GDK refreshes its keymap when the compositor replaces the layout, as well as when the group changes.
+    if (!gdk_keymap_translate_keyboard_state(gdk_keymap_get_for_display(display), keycode,
+            static_cast<GdkModifierType>(0), state.group, &keyval, nullptr, nullptr, nullptr)) return {};
+    const gunichar character = gdk_keyval_to_unicode(keyval);
     if (!g_unichar_isprint(character) || g_unichar_isspace(character)) return {};
     char utf8[6] = {};
     const int length = g_unichar_to_utf8(g_unichar_toupper(character), utf8);
