@@ -154,7 +154,21 @@ int main() {
         rejects(R"({"formatVersion":2,"name":"x","palette":{"body":"#000000"},"partTextureOptions":{"hideDefaultPupil":"yes"}})", "hideDefaultPupil");
     }
 
+    // The same errors follow the UI language (shared/UiLanguage.hpp); Chinese stays the default.
+    kuro_i18n::currentLanguage() = kuro_i18n::LANG_EN;
+    rejects("", "empty");
+    rejects(R"({"formatVersion":3,"name":"x","palette":{"body":"#000000"}})", "update KuroCat");
+    rejects(R"({"formatVersion":1,"name":"x","palette":{"body":"#00000G"}})", "palette.body color has non-hex characters");
+    rejects(R"({"formatVersion":1,"name":"x","palette":{"body":"#000000"},"marks":[{"space":"head","kind":"polygon","color":"#FFFFFF","points":[[0,0],[1,1]]}]})", "marks[0].points needs 3–512 points");
+    rejects("{", "Not valid JSON");
+    kuro_i18n::currentLanguage() = kuro_i18n::LANG_RU;
+    rejects("", "пустой");
+    rejects(R"({"formatVersion":3,"name":"x","palette":{"body":"#000000"}})", "обновите KuroCat");
+    rejects(R"({"formatVersion":1,"name":"x","palette":{"body":"#000000"},"marks":[{"space":"head","kind":"polygon","color":"#FFFFFF","points":[[0,0],[1,1]]}]})", "marks[0].points: нужно от 3 до 512 точек");
+    kuro_i18n::currentLanguage() = kuro_i18n::LANG_ZH;
+    rejects("", "空");
+
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
-    std::printf("PASS: .kurocat parser — templates/sample load, 28 malformed inputs rejected in Chinese, clamping/defaults/escapes/stickers OK\n");
+    std::printf("PASS: .kurocat parser — templates/sample load, 28 malformed inputs rejected in Chinese (plus English/Russian spot checks), clamping/defaults/escapes/stickers OK\n");
     return 0;
 }

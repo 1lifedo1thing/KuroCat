@@ -732,7 +732,7 @@ func renderCustomShowcaseVideo(bgPath: String, outDir: String) {
                 }
                 if t >= 9.45 && t <= 10.55 {
                     skinBurstProgress = CGFloat(max(0, min(1, (t - 9.6) / 0.6)))
-                    toastText = "🐱 切换皮肤：挖煤暹罗猫"
+                    toastText = L("🐱 切换皮肤：挖煤暹罗猫", "🐱 Skin: Siamese Cat", "🐱 Скин: сиамский кот")
                     let fadeIn = min(1.0, (t - 9.45) / 0.18)
                     let fadeOut = min(1.0, (10.55 - t) / 0.22)
                     toastAlpha = CGFloat(min(fadeIn, fadeOut))

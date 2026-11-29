@@ -13,6 +13,7 @@
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
 #include "../../shared/SkinSpec.hpp"
+#include "../../shared/UiLanguage.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -56,7 +57,7 @@ struct CatSettings {
     bool whiteOutline = true;
     bool enableAnger = true;
     bool enableDragAnimation = true;
-    bool isEnglish = false;
+    int language = kuro_i18n::LANG_ZH; // 0 = 简体中文, 1 = English, 2 = Русский (config "language"; "isEnglish" kept for older builds)
     bool isEditMode = false; // runtime-only interactive resize & rotate box
     bool petInteraction = true;
     bool fullClickThrough = false;
@@ -92,6 +93,7 @@ struct CatSettings {
         std::ifstream f(configPath() + "/config.ini");
         if (!f.is_open()) return;
         std::string line;
+        bool sawLanguage = false;
         while (std::getline(f, line)) {
             auto eq = line.find('=');
             if (eq == std::string::npos) continue;
@@ -120,7 +122,8 @@ struct CatSettings {
                 else if (k == "whiteOutline") whiteOutline = (std::stoi(v) != 0);
                 else if (k == "enableAnger") enableAnger = (std::stoi(v) != 0);
                 else if (k == "enableDragAnimation") enableDragAnimation = (std::stoi(v) != 0);
-                else if (k == "isEnglish") isEnglish = (std::stoi(v) != 0);
+                else if (k == "isEnglish") { if (!sawLanguage) language = (std::stoi(v) != 0) ? kuro_i18n::LANG_EN : kuro_i18n::LANG_ZH; }
+                else if (k == "language") { language = kuro_i18n::clampLanguage(std::stoi(v)); sawLanguage = true; }
                 else if (k == "petInteraction") petInteraction = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
@@ -141,6 +144,7 @@ struct CatSettings {
             } catch (...) {}
         }
         KeyboardLayout::levelKeyboard() = levelKeyboard;
+        kuro_i18n::currentLanguage() = language;
     }
 
     void save() const {
@@ -169,7 +173,8 @@ struct CatSettings {
           << "whiteOutline=" << (whiteOutline ? 1 : 0) << "\n"
           << "enableAnger=" << (enableAnger ? 1 : 0) << "\n"
           << "enableDragAnimation=" << (enableDragAnimation ? 1 : 0) << "\n"
-          << "isEnglish=" << (isEnglish ? 1 : 0) << "\n"
+          << "isEnglish=" << (language == kuro_i18n::LANG_EN ? 1 : 0) << "\n"
+          << "language=" << kuro_i18n::clampLanguage(language) << "\n"
           << "petInteraction=" << (petInteraction ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
@@ -545,9 +550,9 @@ public:
             pupilScale.target = 1.12f;
             earTwitch.velocity -= 2.2f;
             if (settings.showMouseBadges) {
-                std::string lbl = settings.isEnglish
-                    ? (button == 0 ? "LMB" : (button == 1 ? "RMB" : "MMB"))
-                    : ((button == 0) ? "左键" : (button == 1 ? "右键" : "中键"));
+                std::string lbl = (button == 0) ? kuro_i18n::pick(settings.language, "左键", "LMB", "ЛКМ")
+                                : (button == 1) ? kuro_i18n::pick(settings.language, "右键", "RMB", "ПКМ")
+                                                : kuro_i18n::pick(settings.language, "中键", "MMB", "СКМ");
                 Pt pt = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
                 spawnFloatingKeycap(lbl, pt, now);
             }

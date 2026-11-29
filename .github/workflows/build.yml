@@ -145,7 +145,7 @@ jobs:
               ./build.sh
               ./build_deb.sh "$DEB_VER"
               tar -czf "KuroCat-Linux-${TAR_ARCH}.tar.gz" \
-                kurocat kurocat.desktop kurocat.svg install.sh uninstall.sh 安装说明.txt
+                kurocat kurocat.desktop kurocat.svg install.sh uninstall.sh 安装说明.txt INSTALL.en.txt INSTALL.ru.txt
             '
           sudo chown -R "$(id -u):$(id -g)" linux
           ls -lh "linux/KuroCat-Linux-${{ matrix.arch }}.deb" "linux/KuroCat-Linux-${{ matrix.tar_arch }}.tar.gz"

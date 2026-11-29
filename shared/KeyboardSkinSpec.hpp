@@ -69,21 +69,21 @@ struct KeyboardSkinSpec {
 
     static bool parse(const std::string& bytes, KeyboardSkinSpec& out, std::string& error) {
         using namespace skinjson;
-        if (bytes.size() > MaxFileBytes) { error = "键盘皮肤文件超过 256 KB 上限"; return false; }
-        if (bytes.empty()) { error = "键盘皮肤文件是空的"; return false; }
+        if (bytes.size() > MaxFileBytes) { error = kuro_i18n::tr("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ"); return false; }
+        if (bytes.empty()) { error = kuro_i18n::tr("键盘皮肤文件是空的", "The keyboard skin file is empty", "Файл скина клавиатуры пустой"); return false; }
         Value root;
         Parser parser(bytes);
         if (!parser.parseDocument(root, error)) return false;
-        if (root.type != Value::JObject) { error = "键盘皮肤文件最外层必须是 JSON 对象 { … }"; return false; }
+        if (root.type != Value::JObject) { error = kuro_i18n::tr("键盘皮肤文件最外层必须是 JSON 对象 { … }", "The top level of a keyboard skin file must be a JSON object { … }", "Верхний уровень файла скина клавиатуры должен быть JSON-объектом { … }"); return false; }
 
         if (const Value* ver = root.get("formatVersion")) {
-            if (ver->type != Value::JNumber || ver->n != std::floor(ver->n)) { error = "formatVersion 必须是整数"; return false; }
-            if (ver->n > FormatVersion) { error = "这个键盘皮肤使用了更新的格式，请先升级 KuroCat"; return false; }
-            if (ver->n < 1) { error = "formatVersion 无效"; return false; }
+            if (ver->type != Value::JNumber || ver->n != std::floor(ver->n)) { error = kuro_i18n::tr("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом"); return false; }
+            if (ver->n > FormatVersion) { error = kuro_i18n::tr("这个键盘皮肤使用了更新的格式，请先升级 KuroCat", "This keyboard skin uses a newer format. Please update KuroCat first", "Скин клавиатуры использует более новый формат. Сначала обновите KuroCat"); return false; }
+            if (ver->n < 1) { error = kuro_i18n::tr("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion"); return false; }
         }
 
         const Value* cols = root.get("colors");
-        if (!cols || cols->type != Value::JObject) { error = "缺少键盘配色对象 colors"; return false; }
+        if (!cols || cols->type != Value::JObject) { error = kuro_i18n::tr("缺少键盘配色对象 colors", "The colors object is missing", "Нет объекта цветов (colors)"); return false; }
 
         auto trim = [](const std::string& s, size_t maxBytes) {
             size_t a = 0, b = s.size();
@@ -99,17 +99,17 @@ struct KeyboardSkinSpec {
         if (const Value* name = root.get("name"); name && name->type == Value::JString) {
             s.name = trim(name->s, 96);
         }
-        if (s.name.empty()) { error = "缺少键盘皮肤名称 name"; return false; }
+        if (s.name.empty()) { error = kuro_i18n::tr("缺少键盘皮肤名称 name", "The keyboard skin name (name) is missing", "Не указано название скина клавиатуры (name)"); return false; }
         if (const Value* author = root.get("author"); author && author->type == Value::JString) {
             s.author = trim(author->s, 96);
         }
 
         auto parseHex = [&](const Value* v, const std::string& field, SkinColor& dst) -> bool {
             if (!v || v->type == Value::JNull) return true;
-            if (v->type != Value::JString) { error = field + " 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串"; return false; }
+            if (v->type != Value::JString) { error = field + kuro_i18n::tr(" 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串", " must be a \"#RRGGBB\" or \"#RRGGBBAA\" color string", " должно быть строкой цвета \"#RRGGBB\" или \"#RRGGBBAA\""); return false; }
             const std::string& h = v->s;
             if ((h.size() != 7 && h.size() != 9) || h[0] != '#') {
-                error = field + " 颜色格式应为 #RRGGBB 或 #RRGGBBAA";
+                error = field + kuro_i18n::tr(" 颜色格式应为 #RRGGBB 或 #RRGGBBAA", " color must be #RRGGBB or #RRGGBBAA", ": цвет должен быть в формате #RRGGBB или #RRGGBBAA");
                 return false;
             }
             auto hex = [](char ch) -> int {
@@ -121,7 +121,7 @@ struct KeyboardSkinSpec {
             int c[4] = {0, 0, 0, 255};
             for (size_t i = 0; i < (h.size() - 1) / 2; ++i) {
                 int hi = hex(h[1 + i * 2]), lo = hex(h[2 + i * 2]);
-                if (hi < 0 || lo < 0) { error = field + " 颜色里有非十六进制字符"; return false; }
+                if (hi < 0 || lo < 0) { error = field + kuro_i18n::tr(" 颜色里有非十六进制字符", " color has non-hex characters", ": в цвете есть не шестнадцатеричные символы"); return false; }
                 c[i] = hi * 16 + lo;
             }
             dst = SkinColor::rgba(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f);
@@ -139,7 +139,7 @@ struct KeyboardSkinSpec {
             !parseHex(cols->get("wheel"), "colors.wheel", wheel)) {
             return false;
         }
-        if (!key.set) { error = "缺少键帽颜色 colors.key"; return false; }
+        if (!key.set) { error = kuro_i18n::tr("缺少键帽颜色 colors.key", "The keycap color colors.key is missing", "Не указан цвет клавиш colors.key"); return false; }
 
         s.key         = key;
         s.deck        = deck.set ? deck : SkinColor::rgba(0.14f, 0.14f, 0.16f);
@@ -162,13 +162,13 @@ struct KeyboardSkinSpec {
 
     static bool loadFile(const std::string& path, KeyboardSkinSpec& out, std::string& error) {
         FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) { error = "无法打开文件"; return false; }
+        if (!f) { error = kuro_i18n::tr("无法打开文件", "Couldn't open the file", "Не удалось открыть файл"); return false; }
         std::string bytes;
         char buf[32768];
         size_t n;
         while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
             bytes.append(buf, n);
-            if (bytes.size() > MaxFileBytes) { std::fclose(f); error = "键盘皮肤文件超过 256 KB 上限"; return false; }
+            if (bytes.size() > MaxFileBytes) { std::fclose(f); error = kuro_i18n::tr("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ"); return false; }
         }
         std::fclose(f);
         return parse(bytes, out, error);

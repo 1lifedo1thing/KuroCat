@@ -1,5 +1,7 @@
 # `.kurocat` 皮肤格式 · formatVersion 1 / 2
 
+[English](skin-format.en.md) | **中文** | [Русский](skin-format.ru.md)
+
 KuroCat 的猫是**实时绘制的矢量**（头会转、爪子会去够键盘、眼睛会眨），所以皮肤不是贴图，而是一份**数据**：
 部位颜色 + 曲线分区 + 矢量花纹 + 体型参数 + 跟随部位的贴纸。三端（macOS / Windows / Linux）用同一份
 数据、各自的原生渲染器画出来；皮肤工坊网页（M1）产出的也正是这个格式。
@@ -8,7 +10,7 @@ KuroCat 的猫是**实时绘制的矢量**（头会转、爪子会去够键盘�
 - 解析规则（三端一致）：
   - **数字会被夹到合法范围**（例如 `bodyWidth: 9` 按 `1.35` 处理）；
   - **未知字段一律忽略**（方便以后加字段，旧版本照样能读）；
-  - **类型错误、颜色写错、缺必填项、JSON 语法错误 → 整个文件拒绝导入**，并给出中文原因；
+  - **类型错误、颜色写错、缺必填项、JSON 语法错误 → 整个文件拒绝导入**，并用当前界面语言给出原因；
   - `formatVersion` 大于本版本支持的值 → 拒绝，提示“请先升级 KuroCat”；`minAppVersion` 比正在运行的 KuroCat 新 → 同样拒绝并提示升级（1.5.3 起，见 §1.1）。
 - 参考实现：`shared/SkinSpec.hpp`（C++，Windows/Linux）、`Sources/CatPhysics.swift` 末尾的 `SkinSpec`（macOS）、
   `KuroCat-Workshop/spec.js`（网页；`homepage/pet/spec.js` 是它的原样拷贝，用 `scripts/sync-web-spec.sh` 同步）。
@@ -262,7 +264,7 @@ KuroCat 的猫是**实时绘制的矢量**（头会转、爪子会去够键盘�
   - Windows：`%APPDATA%\KuroCat\skins\`
   - Linux：`$XDG_DATA_HOME/kurocat/skins/`（缺省 `~/.local/share/kurocat/skins/`）
 - 导入的皮肤列在「猫咪皮肤」子菜单里，可在「删除皮肤」里删除；选择会被记住（配置项 `customSkin`），文件丢失时自动回到内置毛色。
-- 校验失败时给出中文原因，例如：`palette.nose 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 "pink"`——
+- 校验失败时用当前界面语言给出原因，例如：`palette.nose 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 "pink"`——
   换装间开着时显示在窗口里的红色状态行，直接拖到小猫身上时弹出对话框；成功时显示绿色的「✓ 已换上「…」」。
 
 ## 9. 内置毛色与模板

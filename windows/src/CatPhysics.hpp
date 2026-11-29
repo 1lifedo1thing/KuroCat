@@ -8,6 +8,7 @@
 #include <random>
 #include <algorithm>
 #include "KeyMap.hpp"
+#include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
 
 enum class CatCoatTheme : int {
@@ -35,6 +36,20 @@ enum class EyeColorTheme : int {
     OliveGold = 6
 };
 
+// UI language (CatSettings::language): 0 = 简体中文, 1 = English, 2 = Русский. See shared/UiLanguage.hpp.
+enum : int { UI_LANG_ZH = kuro_i18n::LANG_ZH, UI_LANG_EN = kuro_i18n::LANG_EN, UI_LANG_RU = kuro_i18n::LANG_RU };
+
+inline const wchar_t* pickLang(int lang, const wchar_t* zh, const wchar_t* en, const wchar_t* ru) {
+    return kuro_i18n::pick(lang, zh, en, ru);
+}
+inline std::wstring pickLang(int lang, const std::wstring& zh, const std::wstring& en, const std::wstring& ru) {
+    switch (kuro_i18n::clampLanguage(lang)) {
+        case UI_LANG_EN: return en;
+        case UI_LANG_RU: return ru;
+        default: return zh;
+    }
+}
+
 struct CatSettings {
     bool showKeyBadges = true;
     bool showMouseBadges = true;
@@ -55,7 +70,7 @@ struct CatSettings {
     bool whiteOutline = true;
     bool enableAnger = true;
     bool enableDragAnimation = true;
-    bool isEnglish = false;
+    int language = UI_LANG_ZH; // persisted as "Language"; "LanguageEnglish" kept for older builds
     bool isEditMode = false; // runtime-only interactive resize & rotate box
     bool petInteraction = true;
     bool fullClickThrough = false;
@@ -113,7 +128,11 @@ struct CatSettings {
         whiteOutline     = readDword(L"WhiteOutline", 1) != 0;
         enableAnger      = readDword(L"EnableAnger", 1) != 0;
         enableDragAnimation = readDword(L"EnableDragAnimation", 1) != 0;
-        isEnglish        = readDword(L"LanguageEnglish", 0) != 0;
+        {
+            DWORD lang = readDword(L"Language", 0xFFFFFFFFu);
+            language = (lang <= (DWORD)UI_LANG_RU) ? (int)lang : (readDword(L"LanguageEnglish", 0) != 0 ? UI_LANG_EN : UI_LANG_ZH);
+            kuro_i18n::currentLanguage() = language;
+        }
         petInteraction   = readDword(L"PetInteraction", 1) != 0;
         fullClickThrough = readDword(L"FullClickThrough", 0) != 0;
         alwaysOnTop      = readDword(L"AlwaysOnTop", 1) != 0;
@@ -197,7 +216,8 @@ struct CatSettings {
         writeDword(L"WhiteOutline", whiteOutline ? 1 : 0);
         writeDword(L"EnableAnger", enableAnger ? 1 : 0);
         writeDword(L"EnableDragAnimation", enableDragAnimation ? 1 : 0);
-        writeDword(L"LanguageEnglish", isEnglish ? 1 : 0);
+        writeDword(L"Language", (DWORD)kuro_i18n::clampLanguage(language));
+        writeDword(L"LanguageEnglish", language == UI_LANG_EN ? 1 : 0);
         writeDword(L"PetInteraction", petInteraction ? 1 : 0);
         writeDword(L"FullClickThrough", fullClickThrough ? 1 : 0);
         writeDword(L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
@@ -596,9 +616,9 @@ public:
             pupilScale.target = 1.12f;
             earTwitch.velocity -= 2.2f;
             if (settings.showMouseBadges) {
-                std::wstring lbl = settings.isEnglish
-                    ? (button == 0 ? L"LMB" : (button == 1 ? L"RMB" : L"MMB"))
-                    : ((button == 0) ? L"\u5DE6\u952E" : (button == 1 ? L"\u53F3\u952E" : L"\u4E2D\u952E"));
+                std::wstring lbl = (button == 0) ? pickLang(settings.language, L"\u5DE6\u952E", L"LMB", L"ЛКМ")
+                                 : (button == 1) ? pickLang(settings.language, L"\u53F3\u952E", L"RMB", L"ПКМ")
+                                                 : pickLang(settings.language, L"\u4E2D\u952E", L"MMB", L"СКМ");
                 Pt pt = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
                 spawnFloatingKeycap(lbl, pt, now);
             }

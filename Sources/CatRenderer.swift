@@ -707,7 +707,7 @@ enum CatRenderer {
         let roundedDeg = Int(rotationDeg.rounded())
         if roundedDeg != 0 { statusStr += " · \(roundedDeg)°" }
         if flipped { statusStr += " · ⇄" }
-        statusStr += isEnglish ? " · Edit (2× exit)" : " · 编辑框 (双击退出)"
+        statusStr += L(" · 编辑框 (双击退出)", " · Edit (2× exit)", " · Правка (2× — выход)")
         let sAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
             .foregroundColor: NSColor.white

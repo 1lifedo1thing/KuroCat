@@ -2,7 +2,7 @@
 
 # 🐱 KuroCat
 
-**超轻量级全状态键鼠桌面萌猫 · 原生跨平台 (macOS / Windows / Linux / 统信 UOS)**
+**Ultra-Lightweight Native Desktop Cat Pet · Full-State Keyboard & Mouse Overlay (macOS / Windows / Linux / UOS)**
 
 <p>
   <a href="https://github.com/chanke17/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/chanke17/KuroCat?style=flat-square&color=1f6feb&label=Release" alt="Latest Release"/></a>
@@ -14,88 +14,90 @@
 </p>
 
 <p>
-  <b>简体中文</b> | <a href="README.en.md">English</a> ·
-  <a href="https://kurocat.cc/">🌐 官方首页（网页试玩）</a> ·
-  <a href="https://workshop.kurocat.cc/">🎨 皮肤工坊 &amp; 广场</a> ·
-  <a href="https://kurocat.cc/obs-guide/">🎥 OBS 直播指南</a> ·
-  <a href="https://github.com/chanke17/KuroCat/releases/latest">⬇️ GitHub 下载</a> ·
-  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">⚡ 国内高速下载</a>
+  <b>English</b> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ru.md">Русский</a> ·
+  <a href="https://kurocat.cc/en/">🌐 Official Site (Live Demo)</a> ·
+  <a href="https://workshop.kurocat.cc/">🎨 Skin Workshop &amp; Plaza</a> ·
+  <a href="https://kurocat.cc/obs-guide/">🎥 OBS Overlay Guide</a> ·
+  <a href="https://github.com/chanke17/KuroCat/releases/latest">⬇️ Download Latest</a> ·
+  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">⚡ Mirror (faster in mainland China)</a>
 </p>
 
 <p>
-  <img src="assets/demo_typing.gif" width="265" alt="敲键盘打字"/>
-  <img src="assets/demo_hunting.gif" width="265" alt="快速晃鼠标捕猎大圆眼"/>
-  <img src="assets/demo_combo.gif" width="265" alt="边打字边拖鼠标 + 3键用脚按"/>
+  <img src="assets/demo_typing.gif" width="265" alt="Typing on keyboard"/>
+  <img src="assets/demo_hunting.gif" width="265" alt="Hunting boba eyes on fast mouse movement"/>
+  <img src="assets/demo_combo.gif" width="265" alt="Typing + dragging mouse + 3rd key with hind paw"/>
 </p>
 
-<sub>Native macOS (Swift + CoreGraphics + IOHIDManager) · Windows (C++17 + GDI+ + Raw Input) · Linux / 统信 UOS (C++17 + GTK3/Cairo + XInput2/evdev)</sub>
+<sub>Native macOS (Swift + CoreGraphics + IOHIDManager) · Windows (C++17 + GDI+ + Raw Input) · Linux / UOS (C++17 + GTK3/Cairo + XInput2/evdev)</sub>
 
 </div>
 
 ---
 
-## 💡 为什么选择 KuroCat？
+## 💡 Why KuroCat?
 
-| 对比维度 | 🐱 KuroCat | 传统 Electron / Web 桌宠 |
+| Feature | 🐱 KuroCat | Electron / Web-based Pets |
 | :--- | :--- | :--- |
-| **安装包体积** | **~802 KB**（Windows 单文件零依赖） | 80 MB ~ 150 MB+（捆绑 Chromium） |
-| **内存 / CPU 占用** | 原生 Swift / C++17，空闲自适应降帧至 10fps | 常驻渲染进程，内存占用高 |
-| **游戏内按键捕获** | **硬件级真全键无冲 (NKRO)**，支持 DirectX / Vulkan 游戏 | 易受输入法、游戏焦点或管理员权限拦截 |
-| **2.5D 视觉表现** | Live2D 同款球面投影转头 + 捕猎大圆眼 + 长猫拖拽 | 多为静态贴图切换 |
-| **皮肤与生态** | 在线 [2.5D 皮肤工坊](https://workshop.kurocat.cc/) + [AI MCP Server](mcp/README.md) | 改图门槛高，需手动替换资源 |
-| **隐私安全** | **100% 本地内存实时处理**，绝不记录按键与写日志 | 闭源软件难以审计 |
+| **Binary Size** | **~802 KB** (single dependency-free Windows `.exe`) | 80 MB – 150 MB+ (bundled Chromium) |
+| **Resource Usage** | Native Swift / C++17, adaptive 30/20/10 fps idle throttling | Heavy background renderer process |
+| **In-Game Input** | **True NKRO hardware capture**, works in DirectX / Vulkan games | Often blocked by IME, game focus, or UAC |
+| **2.5D Animation** | Live2D-style spherical head tracking + hunting boba eyes + long-cat drag | Static sprite swaps |
+| **Skins & AI** | Online [2.5D Skin Workshop](https://workshop.kurocat.cc/) + [AI MCP Server](mcp/README.md) | Manual image/asset editing |
+| **Privacy** | **100% local in-memory processing**, zero keystroke logging | Closed-source or telemetry-heavy |
 
 ---
 
-## ✨ 核心特性
+## ✨ Highlights
 
-- **🎮 打字 & 游戏全状态捕获（真全键无冲 NKRO）**
-  - **macOS**：双层 `IOHIDManager`（内核 HID 硬件层）+ `CGEventTap`，不受中英文输入法干扰，完整支持 `WASD` 长按、组合键、独立修饰键（`⌘ / ⇧ / ⌥ / ⌃ / Fn`）、方向键与 `F1–F12`。
-  - **Windows**：原生 `Raw Input API (RIDEV_INPUTSINK)` 硬件扫描码监听，支持 DirectX/Vulkan 游戏内按键与锁视角鼠标微动。
-  - **Linux & 统信 UOS / 麒麟**：双层 `XInput2` + 内核 `evdev`，**UOS / Deepin / Ubuntu X11 下双击即用、免 `sudo`**；纯 Wayland 加入 `input` 组即可开启硬件级监听。
-- **🌀 2.5D 球面转头 & 捕猎大圆眼**
-  - 猫头、双耳、双眼与胡须随鼠标光标产生真实的 2.5D 透视转头；键盘与鼠标 180° 朝向小猫摆放，左手键盘右手鼠标自然不交叉。
-  - 快速晃动鼠标触发**捕猎模式**：瞳孔扩张为超大圆润黑瞳 + 白色高光，身子压低伏击、尾巴加快抽动。
-- **🐾 趣味交互彩蛋**
-  - **3 键「用脚按」 & 4 键「用尾巴按」**：同时按下第 3、第 4 个键时，小猫会翘起后脚或甩出尾巴去按！
-  - **键盘跑马灯流光**：彗星追光沿键盘对角线扫过，按键越多速度越快、尾迹越长，色相每圈轮转（可在右键菜单单独开关）。
-  - **摸头互动 & 打瞌睡**：轻撸猫头触发惬意闭眼 `— —` 与微光粒子，闲置久了自动打瞌睡冒 `z`。
-  - **游戏防误触穿透 & 开机自启**：透明区域自动穿透，支持「完全鼠标穿透」、开机自启与自动更新检测。
-- **🎨 皮肤工坊、多配色 & 统计**
-  - 内置多款原生皮肤（经典小黑猫 / 挖煤暹罗猫 / 美短 / 橘白猫 / 狸花猫），支持导入社区 `.kurocat` 皮肤与 `.kurokb` 键盘。
-  - 3 套键盘配色、6+ 种瞳色、5 档尺寸缩放，自带今日击键数与实时 KPM 统计。
+- **🎮 Full-State Input Capture for Typing & Gaming (True NKRO)**
+  - **macOS**: Dual-layer `IOHIDManager` (kernel HID layer) + `CGEventTap`, unaffected by IME switching. Supports holding `WASD`, combos, standalone modifiers (`⌘ / ⇧ / ⌥ / ⌃ / Fn`), arrow keys, and `F1–F12`.
+  - **Windows**: Native `Raw Input API (RIDEV_INPUTSINK)` hardware scan-code capture—tracks keystrokes and mouse micro-movements even inside DirectX/Vulkan games.
+  - **Linux & UOS / Kylin**: Dual-layer `XInput2` + kernel `evdev`. **Works out of the box without `sudo` on UOS / Deepin / Ubuntu X11**; on Wayland, add your user to the `input` group.
+- **🌀 2.5D Spherical Head Tracking & Hunting Boba Eyes**
+  - Head, ears, eyes, and whiskers rotate with realistic 2.5D spherical perspective toward your cursor. Keyboard and mouse face the cat 180°, matching your natural left-hand keyboard / right-hand mouse posture.
+  - Shake your mouse fast to trigger **Hunting Mode**: pupils dilate into huge round boba eyes with highlights, crouching low and wagging its tail faster.
+- **🐾 Fun Interactive Details**
+  - **3-Key Hind Paw & 4-Key Tail Press**: Hold 3 or 4 keys simultaneously and the cat lifts its hind paw or curls its tail to press the extra key!
+  - **Keyboard Marquee Backlight**: A comet-like RGB chase light sweeps diagonally across the keyboard—faster and longer with more keys held (individually toggleable).
+  - **Petting & Sleep**: Stroke the cat's head for cozy closed eyes `— —` and shimmer particles; leave it idle to fall asleep with floating `z`s.
+  - **Click-Through & Launch at Login**: Transparent areas pass clicks through automatically; toggle **Full Click-Through** for competitive gaming, **Launch at Login**, and auto-update notifications.
+- **🎨 Skins, Themes & Stats**
+  - Built-in skins (Classic Black, Siamese, American Shorthair, Orange & White, Brown Mackerel Tabby) plus community `.kurocat` skins & `.kurokb` keyboards.
+  - 3 keyboard themes, 6+ eye colors, 5 scale levels, daily keystroke counter, and live KPM stats.
+- **🌍 Three UI Languages**: 简体中文 / English / Русский, switchable in **Settings → Language** on every platform.
+- **🔐 Verified Updates**: the in-app updater installs a release only when its SHA-256 matches the digest GitHub publishes for it (the China mirror is just a faster download source).
 
 <details>
-<summary><b>🖼️ 查看内置皮肤 6 态效果预览（点击展开）</b></summary>
+<summary><b>🖼️ Built-in Skin 6-State Previews (Click to expand)</b></summary>
 <br/>
 
-| 经典小黑猫 | 挖煤暹罗猫 |
+| Classic Black Cat | Siamese Cat |
 | :---: | :---: |
-| <img src="assets/preview_black.jpg" width="420" alt="经典小黑猫预览"/> | <img src="assets/preview_siamese.jpg" width="420" alt="挖煤暹罗猫预览"/> |
+| <img src="assets/preview_black.jpg" width="420" alt="Classic Black Cat preview"/> | <img src="assets/preview_siamese.jpg" width="420" alt="Siamese Cat preview"/> |
 
-| 美短（银虎斑加白） | 橘白猫 |
+| American Shorthair | Orange & White Cat |
 | :---: | :---: |
-| <img src="assets/preview_shorthair.jpg" width="420" alt="美短六态预览"/> | <img src="assets/preview_orangeWhite.jpg" width="420" alt="橘白猫六态预览"/> |
+| <img src="assets/preview_shorthair.jpg" width="420" alt="American Shorthair preview"/> | <img src="assets/preview_orangeWhite.jpg" width="420" alt="Orange & White Cat preview"/> |
 
 <p align="center">
-  <img src="assets/preview_tabby_windows.png" width="520" alt="原版小黑猫与狸花猫对比"/>
+  <img src="assets/preview_tabby_windows.png" width="520" alt="Classic Black and Brown Mackerel Tabby sitting and typing"/>
 </p>
 
 </details>
 
 ---
 
-## 📦 快速安装与使用
+## 📦 Download & Run
 
-前往 **[GitHub Releases](https://github.com/chanke17/KuroCat/releases/latest)**（或 [国内高速直链](https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L)）下载对应平台安装包：
+Grab the latest pre-built binaries from **[GitHub Releases](https://github.com/chanke17/KuroCat/releases/latest)**:
 
-### 🍎 macOS (Apple Silicon & Intel 通用 · macOS 11+)
-1. 下载 `KuroCat-macOS-universal.zip` 解压，将 `KuroCat.app` 拖入「应用程序」打开（常驻顶部菜单栏，不占 Dock）。
-2. 首次使用按底部提示前往 **系统设置 → 隐私与安全性 → 输入监控** 勾选 `KuroCat`，在菜单栏点「重启 KuroCat」即可。
-3. 开启「完全鼠标穿透」后，可通过菜单栏图标或 **按住 `⌥ Option` 右键/拖动小猫**。
+### 🍎 macOS (Universal: Apple Silicon & Intel · macOS 11+)
+1. Download `KuroCat-macOS-universal.zip`, unzip, and drag `KuroCat.app` into **Applications** (menu bar app, no Dock icon).
+2. Click the bottom prompt pill to enable `KuroCat` in **System Settings → Privacy & Security → Input Monitoring**, then click **Restart KuroCat** from the menu bar.
+3. While **Full Click-Through** is active, use the menu bar icon or **hold `⌥ Option` to right-click / drag**.
 
 <details>
-<summary>🛠️ macOS 本地源码编译</summary>
+<summary>🛠️ Build from source on macOS</summary>
 
 ```bash
 chmod +x build.sh
@@ -106,96 +108,96 @@ open KuroCat.app
 </details>
 
 ### 🪟 Windows (Windows 7 SP1 / 8 / 10 / 11 x64)
-1. 下载单文件 `KuroCat-Windows-x64.exe`（约 **802 KB**，零运行时依赖），双击即用，常驻右下角系统托盘。
-2. 开启「完全鼠标穿透」后可通过以下任意方式操作：
-   - 全局快捷键 **`Ctrl + Alt + Shift + P`** 一键切换穿透；
-   - 按住 **`Alt`** 键临时解锁（可右键菜单或左键拖动）；
-   - 点击任务栏托盘区小猫图标，或 **再次双击 `KuroCat.exe`** 自动解除穿透并弹出菜单。
+1. Download the single-file `KuroCat-Windows-x64.exe` (~**802 KB**, zero external runtime dependencies). Double-click to run; lives in the system tray.
+2. While **Full Click-Through** is active, exit or open the menu anytime via:
+   - Global hotkey: **`Ctrl + Alt + Shift + P`**;
+   - Temporary unlock: hold **`Alt`** and right-click / drag the cat;
+   - System tray icon, or **double-click `KuroCat.exe` again** to reset click-through and open the menu.
 
 <details>
-<summary>❓ Windows 常见问题 & 本地编译</summary>
+<summary>❓ Windows FAQ & Build from Source</summary>
 
-- **游戏里只跟鼠标不跟键盘？** 游戏以管理员权限运行时会被系统拦截输入，右键小猫 →「以管理员身份重新启动」（或勾选「每次启动都以管理员身份运行」）。
-- **进游戏小猫消失？** 若游戏使用「独占全屏」，请改为「无边框窗口 / 窗口化全屏」，小猫会自动重新置顶。
-- **下载了新版仍提示更新？** 旧版仍在后台运行，新版启动时会自动接管，也可按提示路径删除旧版 `.exe`。
+- **Follows mouse but not keyboard in a game?** Games running as Administrator isolate keystrokes from normal apps. Right-click the cat → **Restart as administrator** (or enable **Always run as administrator**).
+- **Cat disappears in-game?** Switch the game from *Exclusive Fullscreen* to *Borderless / Windowed Fullscreen*.
+- **Still prompted to update after downloading?** An older process was still running; newer builds auto-close older instances on launch.
 
-**本地编译（MSVC / MinGW / CMake）：**
+**Build from source (MSVC / MinGW / CMake):**
 ```bat
 cd windows
 build.bat
-:: 或使用 CMake
+:: Or via CMake
 cmake -B build && cmake --build build --config Release
 ```
 
 </details>
 
-### 🐧 Linux & 统信 UOS / 银河麒麟 (x86_64 & ARM64)
-支持 **Ubuntu 20.04+ / Debian 11+ / Deepin / 统信 UOS / 银河麒麟 / Arch / Fedora**：
+### 🐧 Linux & UOS / Kylin (x86_64 & ARM64)
+Supports **Ubuntu 20.04+ / Debian 11+ / Deepin / UOS / Kylin / Arch / Fedora**:
 
-1. **免密码安装（推荐 UOS / 麒麟）**：下载 `KuroCat-Linux-x86_64.tar.gz` 或 `KuroCat-Linux-arm64.tar.gz` 解压，执行 `bash install.sh`（安装至 `~/.local`，无需 sudo；卸载执行 `bash uninstall.sh`）。
-2. **`.deb` 安装包**：
+1. **No-password install (recommended on UOS / Kylin)**: extract `KuroCat-Linux-x86_64.tar.gz` or `KuroCat-Linux-arm64.tar.gz` and run `bash install.sh` (installs to `~/.local` without `sudo`; `bash uninstall.sh` removes it).
+2. **`.deb` package**:
    ```bash
    sudo apt install ./KuroCat-Linux-amd64.deb
    ```
 
 <details>
-<summary>❓ Linux / Wayland / 龙芯源码编译说明</summary>
+<summary>❓ Linux / Wayland / Build from Source</summary>
 
-- **Wayland 会话**：执行一次 `sudo usermod -aG input $USER` 并重新登录即可启用 `evdev` 内核级监听。
-- **麒麟安装被拦截**：「安全中心 → 应用保护 / 应用执行控制」设为「警告」或「关闭」，或改用免密码 `install.sh`。
-- **性能优化**：默认采用省电自适应帧率（30 / 20 / 10 fps），低配设备建议保持关闭菜单中的「高帧率 60fps」。
-- **源码编译（含 LoongArch / MIPS）**：
+- **Wayland sessions**: Run `sudo usermod -aG input $USER` once and re-login to enable kernel-level `evdev` capture.
+- **Kylin blocks `.deb` install?** Set *Security Center → App Protection / Execution Control* to Warn or Off, or use `install.sh`.
+- **Build from source (including LoongArch)**:
   ```bash
   sudo apt install g++ pkg-config libgtk-3-dev libcairo2-dev libx11-dev libxi-dev
   cd linux && chmod +x build.sh build_deb.sh
-  ./build.sh        # 编译可执行文件
-  ./build_deb.sh    # 一键打包 .deb 安装包
+  ./build.sh        # Compile binary
+  ./build_deb.sh    # Package .deb installer
   ```
 
 </details>
 
 ---
 
-## 🌐 生态与工具
+## 🌐 Ecosystem & Tools
 
-| 项目 / 入口 | 链接 | 说明 |
+| Resource | Link | Description |
 | :--- | :--- | :--- |
-| **官方网站** | [kurocat.cc](https://kurocat.cc/) · [English](https://kurocat.cc/en/) | 网页内直接试玩 2.5D 桌宠、三端 SHA-256 校验下载 |
-| **在线皮肤工坊 & 广场** | [workshop.kurocat.cc](https://workshop.kurocat.cc/) | 照片取色捏猫、贝塞尔花纹画板、免费下载社区 `.kurocat` 皮肤与 `.kurokb` 键盘 |
-| **OBS 直播配置指南** | [kurocat.cc/obs-guide](https://kurocat.cc/obs-guide/) | OBS 透明捕获 / `#00FF00` 绿幕抠像、抖音直播伴侣、B 站直播姬教程 |
-| **KuroCat MCP Server** | [mcp/README.md](mcp/README.md) | 零依赖 Node.js MCP Server：让 Claude / Cursor / Antigravity 直接 AI 捏猫与安装皮肤 |
-| **皮肤格式规范** | [docs/skin-format.md](docs/skin-format.md) | `.kurocat` v1 完整字段规范与坐标图解 |
+| **Official Website** | [kurocat.cc/en/](https://kurocat.cc/en/) · [中文](https://kurocat.cc/) | Interactive 2.5D web pet demo, SHA-256 verified downloads & FAQ |
+| **Skin Workshop & Plaza** | [workshop.kurocat.cc](https://workshop.kurocat.cc/) | Browser-based 2.5D skin editor + free `.kurocat` skins & `.kurokb` keyboards |
+| **OBS Streaming Guide** | [kurocat.cc/obs-guide](https://kurocat.cc/obs-guide/) | Transparent window capture, `#00FF00` green screen & gaming click-through setup |
+| **KuroCat MCP Server** | [mcp/README.md](mcp/README.md) | Zero-dependency Node.js MCP server for Claude, Cursor & Antigravity to generate and install skins |
+| **Skin Format Spec** | [English](docs/skin-format.en.md) · [中文](docs/skin-format.md) · [Русский](docs/skin-format.ru.md) | `.kurocat` v1 schema reference & coordinate diagram |
 
 ---
 
-## 🤝 参与贡献
+## 🤝 Contributing
 
-- **投稿皮肤 / 键盘**：前往 [KuroCat-Workshop](https://github.com/chanke17/KuroCat-Workshop) 提交 PR，即可上线到 [皮肤广场](https://workshop.kurocat.cc/) 供所有玩家一键下载。
-- **代码与问题反馈**：欢迎提交 [Issue](https://github.com/chanke17/KuroCat/issues) 或 Pull Request 改进三端体验。
+- **Submit Skins & Keyboards**: Open a PR on [KuroCat-Workshop](https://github.com/chanke17/KuroCat-Workshop) to publish your `.kurocat` or `.kurokb` creations to the Community Plaza.
+- **Code & Bug Reports**: Contributions are welcome via [Issues](https://github.com/chanke17/KuroCat/issues) and Pull Requests!
 
 <details>
-<summary><b>📁 项目目录结构</b></summary>
+<summary><b>📁 Project Structure</b></summary>
 
 ```text
 KuroCat/
-├── Sources/                    # macOS 原生 Swift 源码 (Universal)
+├── Sources/                    # macOS native Swift source (Universal)
 ├── Resources/                  # macOS Info.plist & AppIcon.icns
-├── build.sh                    # macOS 编译脚本
-├── windows/                    # Windows 原生 C++17 (Win32 + GDI+ + Raw Input)
-├── linux/                      # Linux & UOS 原生 C++17 (GTK3 + Cairo + XInput2 + evdev)
-├── mcp/                        # KuroCat MCP Server (Node.js 零依赖)
-├── docs/                       # 皮肤格式规范与截图文档
-└── .github/workflows/build.yml # 全平台自动构建与发版工作流
+├── build.sh                    # macOS universal build script
+├── windows/                    # Windows native C++17 (Win32 + GDI+ + Raw Input)
+├── linux/                      # Linux & UOS native C++17 (GTK3 + Cairo + XInput2 + evdev)
+├── shared/                     # Shared code: skin format, update verification, UI language
+├── mcp/                        # Zero-dependency Node.js MCP Server
+├── docs/                       # Skin format specification & screenshots
+└── .github/workflows/build.yml # Multi-platform automated release workflow
 ```
 
 </details>
 
 ---
 
-## 🔒 隐私与代码签名
+## 🔒 Privacy & Code Signing
 
-- **隐私承诺**：KuroCat 的所有键鼠硬件信号**仅在本地内存实时驱动桌宠动画与计数**，**绝不记录按键内容、绝不写日志**；除检查更新外无任何联网行为，源码完全开源可审计。
-- **Code Signing Policy**：Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **Privacy**: All keyboard and mouse signals are processed **strictly in local memory in real time**—no keystrokes are ever logged or saved. Aside from checking for updates, KuroCat makes zero network requests.
+- **Code Signing Policy**: Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).
 

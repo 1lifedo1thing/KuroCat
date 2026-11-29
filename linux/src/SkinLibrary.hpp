@@ -93,25 +93,25 @@ struct SkinLibrary {
     // Validates `path`, copies it into the skins folder and returns the new skin's id.
     bool importFile(const std::string& path, std::string& idOut, std::string& error) {
         FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) { error = "无法打开这个文件"; return false; }
+        if (!f) { error = kuro_i18n::tr("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл"); return false; }
         std::string bytes;
         char buf[65536];
         size_t n;
         while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
             bytes.append(buf, n);
-            if (bytes.size() > SkinSpec::MaxFileBytes) { std::fclose(f); error = "皮肤文件超过 2 MB 上限"; return false; }
+            if (bytes.size() > SkinSpec::MaxFileBytes) { std::fclose(f); error = kuro_i18n::tr("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ"); return false; }
         }
         std::fclose(f);
         SkinSpec spec;
         if (!SkinSpec::parse(bytes, spec, error)) return false;
-        if (!ensureDir()) { error = "无法创建皮肤文件夹 " + dir(); return false; }
+        if (!ensureDir()) { error = kuro_i18n::tr("无法创建皮肤文件夹 ", "Couldn't create the skins folder ", "Не удалось создать папку скинов ") + dir(); return false; }
         std::string target = dir() + "/" + spec.id + ".kurocat";
         std::string tmp = target + ".tmp";
         FILE* o = std::fopen(tmp.c_str(), "wb");
-        if (!o) { error = "无法写入皮肤文件夹 " + dir(); return false; }
+        if (!o) { error = kuro_i18n::tr("无法写入皮肤文件夹 ", "Couldn't write to the skins folder ", "Нет записи в папку скинов ") + dir(); return false; }
         bool ok = std::fwrite(bytes.data(), 1, bytes.size(), o) == bytes.size();
         ok = (std::fclose(o) == 0) && ok;
-        if (!ok || std::rename(tmp.c_str(), target.c_str()) != 0) { unlink(tmp.c_str()); error = "保存皮肤失败（磁盘已满或没有权限？）"; return false; }
+        if (!ok || std::rename(tmp.c_str(), target.c_str()) != 0) { unlink(tmp.c_str()); error = kuro_i18n::tr("保存皮肤失败（磁盘已满或没有权限？）", "Couldn't save the skin (disk full or no permission?)", "Не удалось сохранить скин (диск заполнен или нет прав?)"); return false; }
         idOut = spec.id;
         reload();
         return true;
@@ -238,27 +238,27 @@ struct KeyboardSkinLibrary {
     // Validates `path`, copies it into the keyboards folder and returns the new skin's id.
     bool importFile(const std::string& path, std::string& outId, std::string& error) {
         FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) { error = "无法打开这个文件"; return false; }
+        if (!f) { error = kuro_i18n::tr("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл"); return false; }
         std::string bytes;
         char buf[32768];
         size_t n;
         while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
             bytes.append(buf, n);
-            if (bytes.size() > KeyboardSkinSpec::MaxFileBytes) { std::fclose(f); error = "键盘皮肤文件超过 256 KB 上限"; return false; }
+            if (bytes.size() > KeyboardSkinSpec::MaxFileBytes) { std::fclose(f); error = kuro_i18n::tr("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ"); return false; }
         }
         std::fclose(f);
         KeyboardSkinSpec spec;
         if (!KeyboardSkinSpec::parse(bytes, spec, error)) return false;
-        if (!ensureDir()) { error = "无法创建键盘皮肤文件夹 " + directory(); return false; }
+        if (!ensureDir()) { error = kuro_i18n::tr("无法创建键盘皮肤文件夹 ", "Couldn't create the keyboard skins folder ", "Не удалось создать папку скинов клавиатуры ") + directory(); return false; }
         std::string target = directory() + "/" + spec.id + ".kurokb";
         std::string tmp = target + ".tmp";
         FILE* o = std::fopen(tmp.c_str(), "wb");
-        if (!o) { error = "无法写入键盘皮肤文件夹 " + directory(); return false; }
+        if (!o) { error = kuro_i18n::tr("无法写入键盘皮肤文件夹 ", "Couldn't write to the keyboard skins folder ", "Нет записи в папку скинов клавиатуры ") + directory(); return false; }
         bool ok = std::fwrite(bytes.data(), 1, bytes.size(), o) == bytes.size();
         ok = (std::fclose(o) == 0) && ok;
         if (!ok || std::rename(tmp.c_str(), target.c_str()) != 0) {
             unlink(tmp.c_str());
-            error = "保存键盘皮肤失败（磁盘已满或没有权限？）";
+            error = kuro_i18n::tr("保存键盘皮肤失败（磁盘已满或没有权限？）", "Couldn't save the keyboard skin (disk full or no permission?)", "Не удалось сохранить скин клавиатуры (диск заполнен или нет прав?)");
             return false;
         }
         outId = spec.id;

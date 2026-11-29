@@ -2,6 +2,7 @@
 // The format is documented in docs/skin-format.md; Sources/SkinSpec.swift mirrors this file for macOS.
 // Header-only, C++17, no third-party dependencies, locale-independent number parsing.
 #pragma once
+#include "UiLanguage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -208,7 +209,7 @@ public:
         skipWs();
         if (!parseValue(out, 0)) { error = error_; return false; }
         skipWs();
-        if (p_ != end_) { fail("JSON 结尾有多余内容"); error = error_; return false; }
+        if (p_ != end_) { fail(kuro_i18n::tr("JSON 结尾有多余内容", "Unexpected content after the end of the JSON", "Лишние данные после конца JSON")); error = error_; return false; }
         return true;
     }
 
@@ -219,19 +220,19 @@ private:
     std::string error_;
 
     bool fail(const char* what) {
-        if (error_.empty()) error_ = std::string("不是有效的 JSON：") + what + "（第 " + std::to_string(p_ - begin_ + 1) + " 字节附近）";
+        if (error_.empty()) error_ = std::string(kuro_i18n::tr("不是有效的 JSON：", "Not valid JSON: ", "Некорректный JSON: ")) + what + kuro_i18n::tr("（第 ", " (near byte ", " (около байта ") + std::to_string(p_ - begin_ + 1) + kuro_i18n::tr(" 字节附近）", ")", ")");
         return false;
     }
     void skipWs() { while (p_ < end_ && (*p_ == ' ' || *p_ == '\t' || *p_ == '\n' || *p_ == '\r')) ++p_; }
     bool literal(const char* word) {
         size_t n = std::strlen(word);
-        if ((size_t)(end_ - p_) < n || std::memcmp(p_, word, n) != 0) return fail("无法识别的值");
+        if ((size_t)(end_ - p_) < n || std::memcmp(p_, word, n) != 0) return fail(kuro_i18n::tr("无法识别的值", "unrecognized value", "неизвестное значение"));
         p_ += n;
         return true;
     }
     bool parseValue(Value& v, int depth) {
-        if (depth > 24) return fail("嵌套层级过深");
-        if (p_ >= end_) return fail("内容意外结束");
+        if (depth > 24) return fail(kuro_i18n::tr("嵌套层级过深", "nesting is too deep", "слишком глубокая вложенность"));
+        if (p_ >= end_) return fail(kuro_i18n::tr("内容意外结束", "unexpected end of content", "неожиданный конец данных"));
         char c = *p_;
         if (c == '{') return parseObject(v, depth);
         if (c == '[') return parseArray(v, depth);
@@ -240,7 +241,7 @@ private:
         if (c == 'f') { v.type = Value::JBool; v.b = false; return literal("false"); }
         if (c == 'n') { v.type = Value::JNull; return literal("null"); }
         if (c == '-' || (c >= '0' && c <= '9')) { v.type = Value::JNumber; return parseNumber(v.n); }
-        return fail("无法识别的值");
+        return fail(kuro_i18n::tr("无法识别的值", "unrecognized value", "неизвестное значение"));
     }
     bool parseObject(Value& v, int depth) {
         v.type = Value::JObject;
@@ -252,7 +253,7 @@ private:
             std::string key;
             if (!parseString(key)) return false;
             skipWs();
-            if (p_ >= end_ || *p_ != ':') return fail("缺少冒号");
+            if (p_ >= end_ || *p_ != ':') return fail(kuro_i18n::tr("缺少冒号", "missing colon", "нет двоеточия"));
             ++p_; skipWs();
             v.keys.push_back(std::move(key));
             v.items.emplace_back();
@@ -260,7 +261,7 @@ private:
             skipWs();
             if (p_ < end_ && *p_ == ',') { ++p_; continue; }
             if (p_ < end_ && *p_ == '}') { ++p_; return true; }
-            return fail("对象缺少逗号或右花括号");
+            return fail(kuro_i18n::tr("对象缺少逗号或右花括号", "object is missing a comma or closing brace", "в объекте нет запятой или закрывающей фигурной скобки"));
         }
     }
     bool parseArray(Value& v, int depth) {
@@ -274,7 +275,7 @@ private:
             skipWs();
             if (p_ < end_ && *p_ == ',') { ++p_; continue; }
             if (p_ < end_ && *p_ == ']') { ++p_; return true; }
-            return fail("数组缺少逗号或右方括号");
+            return fail(kuro_i18n::tr("数组缺少逗号或右方括号", "array is missing a comma or closing bracket", "в массиве нет запятой или закрывающей квадратной скобки"));
         }
     }
     static void putUtf8(std::string& s, uint32_t cp) {
@@ -284,7 +285,7 @@ private:
         else { s += (char)(0xF0 | (cp >> 18)); s += (char)(0x80 | ((cp >> 12) & 63)); s += (char)(0x80 | ((cp >> 6) & 63)); s += (char)(0x80 | (cp & 63)); }
     }
     bool hex4(uint32_t& out) {
-        if (end_ - p_ < 4) return fail("\\u 转义不完整");
+        if (end_ - p_ < 4) return fail(kuro_i18n::tr("\\u 转义不完整", "incomplete \\u escape", "неполная escape-последовательность \\u"));
         out = 0;
         for (int i = 0; i < 4; ++i) {
             char c = *p_++;
@@ -292,31 +293,31 @@ private:
             if (c >= '0' && c <= '9') out |= (uint32_t)(c - '0');
             else if (c >= 'a' && c <= 'f') out |= (uint32_t)(c - 'a' + 10);
             else if (c >= 'A' && c <= 'F') out |= (uint32_t)(c - 'A' + 10);
-            else return fail("\\u 转义含非十六进制字符");
+            else return fail(kuro_i18n::tr("\\u 转义含非十六进制字符", "\\u escape has non-hex characters", "в escape-последовательности \\u есть не шестнадцатеричные символы"));
         }
         return true;
     }
     bool parseString(std::string& s) {
         ++p_; // opening quote
         while (true) {
-            if (p_ >= end_) return fail("字符串没有结束引号");
+            if (p_ >= end_) return fail(kuro_i18n::tr("字符串没有结束引号", "string has no closing quote", "у строки нет закрывающей кавычки"));
             unsigned char c = (unsigned char)*p_++;
             if (c == '"') break;
-            if (c < 0x20) return fail("字符串里有未转义的控制字符");
+            if (c < 0x20) return fail(kuro_i18n::tr("字符串里有未转义的控制字符", "string contains an unescaped control character", "в строке есть неэкранированный управляющий символ"));
             if (c != '\\') {
                 if (c < 0x80) { s += (char)c; continue; }
                 // Validate one UTF-8 sequence.
                 int extra = (c >= 0xF0 && c <= 0xF4) ? 3 : (c >= 0xE0) ? 2 : (c >= 0xC2 && c <= 0xDF) ? 1 : -1;
-                if (extra < 0 || end_ - p_ < extra) return fail("字符串不是有效的 UTF-8");
+                if (extra < 0 || end_ - p_ < extra) return fail(kuro_i18n::tr("字符串不是有效的 UTF-8", "string is not valid UTF-8", "строка не в кодировке UTF-8"));
                 s += (char)c;
                 for (int i = 0; i < extra; ++i) {
                     unsigned char d = (unsigned char)*p_++;
-                    if ((d & 0xC0) != 0x80) return fail("字符串不是有效的 UTF-8");
+                    if ((d & 0xC0) != 0x80) return fail(kuro_i18n::tr("字符串不是有效的 UTF-8", "string is not valid UTF-8", "строка не в кодировке UTF-8"));
                     s += (char)d;
                 }
                 continue;
             }
-            if (p_ >= end_) return fail("转义不完整");
+            if (p_ >= end_) return fail(kuro_i18n::tr("转义不完整", "incomplete escape", "неполная escape-последовательность"));
             char e = *p_++;
             switch (e) {
                 case '"': s += '"'; break;
@@ -332,15 +333,15 @@ private:
                     if (!hex4(cp)) return false;
                     if (cp >= 0xD800 && cp <= 0xDBFF) {
                         uint32_t lo;
-                        if (end_ - p_ < 2 || p_[0] != '\\' || p_[1] != 'u') return fail("UTF-16 代理对不完整");
+                        if (end_ - p_ < 2 || p_[0] != '\\' || p_[1] != 'u') return fail(kuro_i18n::tr("UTF-16 代理对不完整", "incomplete UTF-16 surrogate pair", "неполная суррогатная пара UTF-16"));
                         p_ += 2;
-                        if (!hex4(lo) || lo < 0xDC00 || lo > 0xDFFF) return fail("UTF-16 代理对无效");
+                        if (!hex4(lo) || lo < 0xDC00 || lo > 0xDFFF) return fail(kuro_i18n::tr("UTF-16 代理对无效", "invalid UTF-16 surrogate pair", "недопустимая суррогатная пара UTF-16"));
                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) return fail("UTF-16 代理对无效");
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) return fail(kuro_i18n::tr("UTF-16 代理对无效", "invalid UTF-16 surrogate pair", "недопустимая суррогатная пара UTF-16"));
                     putUtf8(s, cp);
                     break;
                 }
-                default: return fail("未知的转义字符");
+                default: return fail(kuro_i18n::tr("未知的转义字符", "unknown escape character", "неизвестный экранированный символ"));
             }
         }
         return true;
@@ -349,7 +350,7 @@ private:
         const char* start = p_;
         bool neg = false;
         if (*p_ == '-') { neg = true; ++p_; }
-        if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail("数字格式错误");
+        if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail(kuro_i18n::tr("数字格式错误", "malformed number", "неверный формат числа"));
         long double mant = 0;
         int digits = 0, exp10 = 0;
         if (*p_ == '0') { ++p_; }
@@ -359,7 +360,7 @@ private:
         }
         if (p_ < end_ && *p_ == '.') {
             ++p_;
-            if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail("数字格式错误");
+            if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail(kuro_i18n::tr("数字格式错误", "malformed number", "неверный формат числа"));
             while (p_ < end_ && *p_ >= '0' && *p_ <= '9') {
                 if (digits < 19) { mant = mant * 10 + (*p_ - '0'); ++digits; --exp10; }
                 ++p_;
@@ -369,16 +370,16 @@ private:
             ++p_;
             bool eneg = false;
             if (p_ < end_ && (*p_ == '+' || *p_ == '-')) { eneg = (*p_ == '-'); ++p_; }
-            if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail("数字格式错误");
+            if (p_ >= end_ || !(*p_ >= '0' && *p_ <= '9')) return fail(kuro_i18n::tr("数字格式错误", "malformed number", "неверный формат числа"));
             int e = 0;
             while (p_ < end_ && *p_ >= '0' && *p_ <= '9') { if (e < 10000) e = e * 10 + (*p_ - '0'); ++p_; }
             exp10 += eneg ? -e : e;
         }
-        if (p_ - start > 64) return fail("数字过长");
+        if (p_ - start > 64) return fail(kuro_i18n::tr("数字过长", "number is too long", "слишком длинное число"));
         long double v = mant;
         if (mant != 0) v = (exp10 > 400) ? HUGE_VALL : (exp10 < -400 ? 0.0L : mant * std::pow(10.0L, (long double)exp10));
         out = (double)(neg ? -v : v);
-        if (!std::isfinite(out)) return fail("数字超出范围");
+        if (!std::isfinite(out)) return fail(kuro_i18n::tr("数字超出范围", "number is out of range", "число вне допустимого диапазона"));
         return true;
     }
 };
@@ -436,21 +437,21 @@ inline float clampf(double v, double lo, double hi) { return (float)std::min(hi,
 
 inline bool number(Ctx& c, const Value* v, const std::string& field, double lo, double hi, float& out) {
     if (!v || v->type == Value::JNull) return true; // keep default
-    if (v->type != Value::JNumber) return c.fail(field + " 必须是数字");
+    if (v->type != Value::JNumber) return c.fail(field + kuro_i18n::tr(" 必须是数字", " must be a number", " должно быть числом"));
     out = clampf(v->n, lo, hi);
     return true;
 }
 
 inline bool color(Ctx& c, const Value* v, const std::string& field, SkinColor& out) {
     if (!v || v->type == Value::JNull) return true;
-    if (v->type != Value::JString) return c.fail(field + " 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串");
+    if (v->type != Value::JString) return c.fail(field + kuro_i18n::tr(" 必须是 \"#RRGGBB\" 或 \"#RRGGBBAA\" 颜色字符串", " must be a \"#RRGGBB\" or \"#RRGGBBAA\" color string", " должно быть строкой цвета \"#RRGGBB\" или \"#RRGGBBAA\""));
     const std::string& s = v->s;
-    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return c.fail(field + " 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 \"" + s.substr(0, 16) + "\"");
+    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return c.fail(field + kuro_i18n::tr(" 颜色格式应为 #RRGGBB 或 #RRGGBBAA，现在是 \"", " color must be #RRGGBB or #RRGGBBAA, got \"", ": цвет должен быть в формате #RRGGBB или #RRGGBBAA, а сейчас \"") + s.substr(0, 16) + "\"");
     unsigned int vals[4] = {0, 0, 0, 255};
     for (size_t i = 1; i < s.size(); ++i) {
         char ch = s[i];
         int d = (ch >= '0' && ch <= '9') ? ch - '0' : (ch >= 'a' && ch <= 'f') ? ch - 'a' + 10 : (ch >= 'A' && ch <= 'F') ? ch - 'A' + 10 : -1;
-        if (d < 0) return c.fail(field + " 颜色里有非十六进制字符：\"" + s + "\"");
+        if (d < 0) return c.fail(field + kuro_i18n::tr(" 颜色里有非十六进制字符：\"", " color has non-hex characters: \"", ": в цвете есть не шестнадцатеричные символы: \"") + s + "\"");
         size_t k = (i - 1) / 2;
         if ((i - 1) % 2 == 0) vals[k] = 0;
         vals[k] = vals[k] * 16 + (unsigned)d;
@@ -463,7 +464,7 @@ inline bool color(Ctx& c, const Value* v, const std::string& field, SkinColor& o
 // so newer Workshop skins remain forward-compatible instead of failing import.
 inline bool space(Ctx& c, const Value* v, const std::string& field, SkinSpace& out, bool& recognized) {
     static const char* names[] = {"head", "skull", "body", "tail", "leftEar", "rightEar", "leftArm", "rightArm", "hindLeg"};
-    if (!v || v->type != Value::JString || v->s.empty()) return c.fail(field + " 缺失：必须是 head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg 之一");
+    if (!v || v->type != Value::JString || v->s.empty()) return c.fail(field + kuro_i18n::tr(" 缺失：必须是 head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg 之一", " is missing: must be one of head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg", " не указано: должно быть одним из head / skull / body / tail / leftEar / rightEar / leftArm / rightArm / hindLeg"));
     for (int i = 0; i < 9; ++i) if (v->s == names[i]) { out = (SkinSpace)i; recognized = true; return true; }
     recognized = false;
     return true;
@@ -495,41 +496,41 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
     using namespace skinparse;
     using skinjson::Value;
     Ctx c;
-    if (bytes.size() > MaxFileBytes) { error = "皮肤文件超过 2 MB 上限"; return false; }
-    if (bytes.empty()) { error = "皮肤文件是空的"; return false; }
+    if (bytes.size() > MaxFileBytes) { error = kuro_i18n::tr("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ"); return false; }
+    if (bytes.empty()) { error = kuro_i18n::tr("皮肤文件是空的", "The skin file is empty", "Файл скина пустой"); return false; }
     Value root;
     {
         skinjson::Parser parser(bytes);
         if (!parser.parseDocument(root, error)) return false;
     }
-    if (root.type != Value::JObject) { error = "皮肤文件最外层必须是 JSON 对象 { … }"; return false; }
+    if (root.type != Value::JObject) { error = kuro_i18n::tr("皮肤文件最外层必须是 JSON 对象 { … }", "The top level of a skin file must be a JSON object { … }", "Верхний уровень файла скина должен быть JSON-объектом { … }"); return false; }
 
     const Value* ver = root.get("formatVersion");
-    if (!ver) { error = "缺少 formatVersion，这不是 KuroCat 皮肤文件"; return false; }
-    if (ver->type != Value::JNumber || ver->n != std::floor(ver->n)) { error = "formatVersion 必须是整数"; return false; }
-    if (ver->n > FormatVersion) { error = "这个皮肤使用了更新的格式（formatVersion " + std::to_string((long long)ver->n) + "），请先升级 KuroCat"; return false; }
-    if (ver->n < 1) { error = "formatVersion 无效"; return false; }
+    if (!ver) { error = kuro_i18n::tr("缺少 formatVersion，这不是 KuroCat 皮肤文件", "formatVersion is missing; this is not a KuroCat skin file", "Нет formatVersion — это не файл скина KuroCat"); return false; }
+    if (ver->type != Value::JNumber || ver->n != std::floor(ver->n)) { error = kuro_i18n::tr("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом"); return false; }
+    if (ver->n > FormatVersion) { error = kuro_i18n::tr("这个皮肤使用了更新的格式（formatVersion ", "This skin uses a newer format (formatVersion ", "Скин использует более новый формат (formatVersion ") + std::to_string((long long)ver->n) + kuro_i18n::tr("），请先升级 KuroCat", "). Please update KuroCat first", "). Сначала обновите KuroCat"); return false; }
+    if (ver->n < 1) { error = kuro_i18n::tr("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion"); return false; }
     if (const Value* minApp = root.get("minAppVersion")) {
-        if (minApp->type != Value::JString || !isVersionString(minApp->s)) { error = "minAppVersion 必须是形如 \"1.5.3\" 的版本号"; return false; }
+        if (minApp->type != Value::JString || !isVersionString(minApp->s)) { error = kuro_i18n::tr("minAppVersion 必须是形如 \"1.5.3\" 的版本号", "minAppVersion must be a version number like \"1.5.3\"", "minAppVersion должно быть номером версии вида \"1.5.3\""); return false; }
         if (!appVersion.empty() && compareVersions(minApp->s, appVersion) > 0) {
-            error = "这个皮肤需要 KuroCat " + minApp->s + " 或更新版本（当前 " + appVersion + "），请先升级 KuroCat";
+            error = kuro_i18n::tr("这个皮肤需要 KuroCat ", "This skin needs KuroCat ", "Для этого скина нужен KuroCat ") + minApp->s + kuro_i18n::tr(" 或更新版本（当前 ", " or newer (you have ", " или новее (у вас ") + appVersion + kuro_i18n::tr("），请先升级 KuroCat", "). Please update KuroCat first", "). Сначала обновите KuroCat");
             return false;
         }
     }
 
     SkinSpec s;
     const Value* name = root.get("name");
-    if (!name || name->type != Value::JString) { error = "缺少皮肤名称 name"; return false; }
+    if (!name || name->type != Value::JString) { error = kuro_i18n::tr("缺少皮肤名称 name", "The skin name (name) is missing", "Не указано название скина (name)"); return false; }
     s.name = trimmedUtf8(name->s, 40);
-    if (s.name.empty()) { error = "皮肤名称 name 不能为空"; return false; }
+    if (s.name.empty()) { error = kuro_i18n::tr("皮肤名称 name 不能为空", "The skin name (name) can't be empty", "Название скина (name) не может быть пустым"); return false; }
     if (const Value* author = root.get("author")) {
         if (author->type == Value::JString) s.author = trimmedUtf8(author->s, 40);
-        else if (author->type != Value::JNull) { error = "author 必须是字符串"; return false; }
+        else if (author->type != Value::JNull) { error = kuro_i18n::tr("author 必须是字符串", "author must be a string", "author должно быть строкой"); return false; }
     }
 
     // Palette
     const Value* pal = root.get("palette");
-    if (!pal || pal->type != Value::JObject) { error = "缺少调色板 palette"; return false; }
+    if (!pal || pal->type != Value::JObject) { error = kuro_i18n::tr("缺少调色板 palette", "The palette is missing", "Нет палитры (palette)"); return false; }
     struct Slot { const char* key; SkinColor SkinPalette::*member; };
     static const Slot slots[] = {
         {"body", &SkinPalette::body}, {"headBody", &SkinPalette::headBody}, {"bodyShade", &SkinPalette::bodyShade}, {"belly", &SkinPalette::belly},
@@ -544,7 +545,7 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
     };
     for (const Slot& slot : slots)
         if (!color(c, pal->get(slot.key), std::string("palette.") + slot.key, s.palette.*slot.member)) { error = c.error; return false; }
-    if (!s.palette.body.set) { error = "调色板缺少主体颜色 palette.body"; return false; }
+    if (!s.palette.body.set) { error = kuro_i18n::tr("调色板缺少主体颜色 palette.body", "The palette is missing the main color palette.body", "В палитре нет основного цвета palette.body"); return false; }
     // Defaults derived from the base colours (documented in docs/skin-format.md).
     SkinPalette& p = s.palette;
     if (!p.legs.set) p.legs = p.body;
@@ -560,9 +561,9 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
     // Shape
     if (const Value* sh = root.get("shape")) {
-        if (sh->type != Value::JObject) { error = "shape 必须是对象"; return false; }
+        if (sh->type != Value::JObject) { error = kuro_i18n::tr("shape 必须是对象", "shape must be an object", "shape должно быть объектом"); return false; }
         if (const Value* b = sh->get("build")) {
-            if (b->type != Value::JString || (b->s != "standard" && b->s != "sleek")) { error = "shape.build 必须是 \"standard\" 或 \"sleek\""; return false; }
+            if (b->type != Value::JString || (b->s != "standard" && b->s != "sleek")) { error = kuro_i18n::tr("shape.build 必须是 \"standard\" 或 \"sleek\"", "shape.build must be \"standard\" or \"sleek\"", "shape.build должно быть \"standard\" или \"sleek\""); return false; }
             s.shape.build = b->s == "sleek" ? SkinBuild::Sleek : SkinBuild::Standard;
         }
         SkinShape& h = s.shape;
@@ -603,12 +604,12 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
         }
     }
     if (const Value* hs = root.get("headSurface")) {
-        if (hs->type != Value::JString || (hs->s != "dome" && hs->s != "plane")) { error = "headSurface 必须是 \"dome\" 或 \"plane\""; return false; }
+        if (hs->type != Value::JString || (hs->s != "dome" && hs->s != "plane")) { error = kuro_i18n::tr("headSurface 必须是 \"dome\" 或 \"plane\"", "headSurface must be \"dome\" or \"plane\"", "headSurface должно быть \"dome\" или \"plane\""); return false; }
         s.headSurface = hs->s == "plane" ? SkinHeadSurface::Plane : SkinHeadSurface::Dome;
     }
 
     if (const Value* il = root.get("idleLegs")) {
-        if (il->type != Value::JString || (il->s != "legs" && il->s != "chest")) { error = "idleLegs 必须是 \"legs\" 或 \"chest\""; return false; }
+        if (il->type != Value::JString || (il->s != "legs" && il->s != "chest")) { error = kuro_i18n::tr("idleLegs 必须是 \"legs\" 或 \"chest\"", "idleLegs must be \"legs\" or \"chest\"", "idleLegs должно быть \"legs\" или \"chest\""); return false; }
         s.idleLegsTinted = il->s == "legs";
     }
     if (const Value* rs = root.get("renderStyle"); rs && rs->type == Value::JString) {
@@ -622,32 +623,32 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
     // Regions (pen-tool curve areas)
     if (const Value* regs = root.get("regions")) {
-        if (regs->type != Value::JArray) { error = "regions 必须是数组"; return false; }
-        if (regs->items.size() > 64) { error = "regions 最多 64 个分区"; return false; }
+        if (regs->type != Value::JArray) { error = kuro_i18n::tr("regions 必须是数组", "regions must be an array", "regions должно быть массивом"); return false; }
+        if (regs->items.size() > 64) { error = kuro_i18n::tr("regions 最多 64 个分区", "regions can have at most 64 entries", "В regions не больше 64 областей"); return false; }
         for (size_t i = 0; i < regs->items.size(); ++i) {
             const Value& r = regs->items[i];
             std::string f = "regions[" + std::to_string(i) + "]";
-            if (r.type != Value::JObject) { error = f + " 必须是对象"; return false; }
+            if (r.type != Value::JObject) { error = f + kuro_i18n::tr(" 必须是对象", " must be an object", " должно быть объектом"); return false; }
             SkinRegion reg;
             bool knownSpace = false;
             if (!space(c, r.get("space"), f + ".space", reg.space, knownSpace)) { error = c.error; return false; }
             if (!knownSpace) continue;
             const Value* fill = r.get("fill");
-            if (!fill || fill->type == Value::JNull) { error = f + ".fill 缺失"; return false; }
+            if (!fill || fill->type == Value::JNull) { error = f + kuro_i18n::tr(".fill 缺失", ".fill is missing", ".fill не указано"); return false; }
             if (!color(c, fill, f + ".fill", reg.fill)) { error = c.error; return false; }
             float alpha = 1;
             if (!number(c, r.get("alpha"), f + ".alpha", 0, 1, alpha)) { error = c.error; return false; }
             reg.fill.a *= alpha;
             const Value* anchors = r.get("anchors");
-            if (!anchors || anchors->type != Value::JArray) { error = f + ".anchors 必须是锚点数组"; return false; }
-            if (anchors->items.size() < 2 || anchors->items.size() > 128) { error = f + ".anchors 需要 2–128 个锚点"; return false; }
+            if (!anchors || anchors->type != Value::JArray) { error = f + kuro_i18n::tr(".anchors 必须是锚点数组", ".anchors must be an array of anchor points", ".anchors должно быть массивом опорных точек"); return false; }
+            if (anchors->items.size() < 2 || anchors->items.size() > 128) { error = f + kuro_i18n::tr(".anchors 需要 2–128 个锚点", ".anchors needs 2–128 anchor points", ".anchors: нужно от 2 до 128 опорных точек"); return false; }
             for (size_t k = 0; k < anchors->items.size(); ++k) {
                 const Value& a = anchors->items[k];
                 std::string af = f + ".anchors[" + std::to_string(k) + "]";
-                if (a.type != Value::JObject) { error = af + " 必须是 {x, y, inX, inY, outX, outY} 对象"; return false; }
+                if (a.type != Value::JObject) { error = af + kuro_i18n::tr(" 必须是 {x, y, inX, inY, outX, outY} 对象", " must be an {x, y, inX, inY, outX, outY} object", " должно быть объектом {x, y, inX, inY, outX, outY}"); return false; }
                 const Value* x = a.get("x");
                 const Value* y = a.get("y");
-                if (!x || !y) { error = af + " 缺少 x / y"; return false; }
+                if (!x || !y) { error = af + kuro_i18n::tr(" 缺少 x / y", " is missing x / y", ": нет x / y"); return false; }
                 SkinBezierAnchor an;
                 if (!number(c, x, af + ".x", -400, 400, an.x) || !number(c, y, af + ".y", -400, 400, an.y)) { error = c.error; return false; }
                 an.inX = an.outX = an.x; an.inY = an.outY = an.y; // missing handles = sharp corner
@@ -666,22 +667,22 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
     // Marks (polygons / strokes, same model as the built-in CoatMark artwork)
     if (const Value* marks = root.get("marks")) {
-        if (marks->type != Value::JArray) { error = "marks 必须是数组"; return false; }
-        if (marks->items.size() > MaxMarks) { error = "marks 最多 " + std::to_string(MaxMarks) + " 条"; return false; }
+        if (marks->type != Value::JArray) { error = kuro_i18n::tr("marks 必须是数组", "marks must be an array", "marks должно быть массивом"); return false; }
+        if (marks->items.size() > MaxMarks) { error = kuro_i18n::tr("marks 最多 ", "marks can have at most ", "В marks не больше ") + std::to_string(MaxMarks) + kuro_i18n::tr(" 条", " entries", " элементов"); return false; }
         for (size_t i = 0; i < marks->items.size(); ++i) {
             const Value& m = marks->items[i];
             std::string f = "marks[" + std::to_string(i) + "]";
-            if (m.type != Value::JObject) { error = f + " 必须是对象"; return false; }
+            if (m.type != Value::JObject) { error = f + kuro_i18n::tr(" 必须是对象", " must be an object", " должно быть объектом"); return false; }
             SkinMark mark;
             bool knownSpace = false;
             if (!space(c, m.get("space"), f + ".space", mark.space, knownSpace)) { error = c.error; return false; }
             if (!knownSpace) continue;
             const Value* kind = m.get("kind");
-            if (!kind || kind->type != Value::JString || (kind->s != "polygon" && kind->s != "stroke")) { error = f + ".kind 必须是 \"polygon\" 或 \"stroke\""; return false; }
+            if (!kind || kind->type != Value::JString || (kind->s != "polygon" && kind->s != "stroke")) { error = f + kuro_i18n::tr(".kind 必须是 \"polygon\" 或 \"stroke\"", ".kind must be \"polygon\" or \"stroke\"", ".kind должно быть \"polygon\" или \"stroke\""); return false; }
             mark.stroke = kind->s == "stroke";
             if (!color(c, m.get("color"), f + ".color", mark.color)) { error = c.error; return false; }
             if (!mark.color.set) {
-                if (!s.palette.stripes.set) { error = f + ".color 缺失，且调色板没有 stripes 可作默认色"; return false; }
+                if (!s.palette.stripes.set) { error = f + kuro_i18n::tr(".color 缺失，且调色板没有 stripes 可作默认色", ".color is missing and the palette has no stripes color to use as a default", ".color не указано, а в палитре нет stripes для цвета по умолчанию"); return false; }
                 mark.color = s.palette.stripes;
             }
             float alpha = 1;
@@ -690,13 +691,13 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
             mark.width = mark.stroke ? 2.0f : 0.0f;
             if (mark.stroke && !number(c, m.get("width"), f + ".width", 0.2, 24, mark.width)) { error = c.error; return false; }
             const Value* pts = m.get("points");
-            if (!pts || pts->type != Value::JArray) { error = f + ".points 必须是 [[x, y], …] 数组"; return false; }
+            if (!pts || pts->type != Value::JArray) { error = f + kuro_i18n::tr(".points 必须是 [[x, y], …] 数组", ".points must be an [[x, y], …] array", ".points должно быть массивом [[x, y], …]"); return false; }
             size_t minPts = mark.stroke ? 2 : 3;
-            if (pts->items.size() < minPts || pts->items.size() > 512) { error = f + ".points 需要 " + std::to_string(minPts) + "–512 个点"; return false; }
+            if (pts->items.size() < minPts || pts->items.size() > 512) { error = f + kuro_i18n::tr(".points 需要 ", ".points needs ", ".points: нужно от ") + std::to_string(minPts) + kuro_i18n::tr("–512 个点", "–512 points", " до 512 точек"); return false; }
             for (size_t k = 0; k < pts->items.size(); ++k) {
                 const Value& pt = pts->items[k];
                 if (pt.type != Value::JArray || pt.items.size() != 2 || pt.items[0].type != Value::JNumber || pt.items[1].type != Value::JNumber) {
-                    error = f + ".points[" + std::to_string(k) + "] 必须是 [x, y]"; return false;
+                    error = f + ".points[" + std::to_string(k) + kuro_i18n::tr("] 必须是 [x, y]", "] must be [x, y]", "] должно быть [x, y]"); return false;
                 }
                 mark.points.push_back({clampf(pt.items[0].n, -400, 400), clampf(pt.items[1].n, -400, 400)});
             }
@@ -714,23 +715,23 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
     // Decorations (anchored PNG stickers)
     if (const Value* decos = root.get("decorations")) {
-        if (decos->type != Value::JArray) { error = "decorations 必须是数组"; return false; }
-        if (decos->items.size() > 8) { error = "decorations 最多 8 个贴纸"; return false; }
+        if (decos->type != Value::JArray) { error = kuro_i18n::tr("decorations 必须是数组", "decorations must be an array", "decorations должно быть массивом"); return false; }
+        if (decos->items.size() > 8) { error = kuro_i18n::tr("decorations 最多 8 个贴纸", "decorations can have at most 8 stickers", "В decorations не больше 8 стикеров"); return false; }
         for (size_t i = 0; i < decos->items.size(); ++i) {
             const Value& d = decos->items[i];
             std::string f = "decorations[" + std::to_string(i) + "]";
-            if (d.type != Value::JObject) { error = f + " 必须是对象"; return false; }
+            if (d.type != Value::JObject) { error = f + kuro_i18n::tr(" 必须是对象", " must be an object", " должно быть объектом"); return false; }
             SkinDecoration deco;
             const Value* png = d.get("png");
-            if (!png || png->type != Value::JString || !skinjson::base64Decode(png->s, deco.png)) { error = f + ".png 必须是 base64 编码的 PNG"; return false; }
-            if (deco.png.size() > 1024 * 1024) { error = f + ".png 超过 1 MB"; return false; }
+            if (!png || png->type != Value::JString || !skinjson::base64Decode(png->s, deco.png)) { error = f + kuro_i18n::tr(".png 必须是 base64 编码的 PNG", ".png must be a base64-encoded PNG", ".png должно быть PNG в кодировке base64"); return false; }
+            if (deco.png.size() > 1024 * 1024) { error = f + kuro_i18n::tr(".png 超过 1 MB", ".png is larger than 1 MB", ".png больше 1 МБ"); return false; }
             if (!skinjson::pngSize(deco.png, deco.pixelWidth, deco.pixelHeight) || deco.pixelWidth > 1024 || deco.pixelHeight > 1024) {
-                error = f + ".png 不是有效的 PNG（或尺寸超过 1024×1024）"; return false;
+                error = f + kuro_i18n::tr(".png 不是有效的 PNG（或尺寸超过 1024×1024）", ".png is not a valid PNG (or is larger than 1024×1024)", ".png — некорректный PNG (или больше 1024×1024)"); return false;
             }
             const Value* anchor = d.get("anchor");
             static const char* anchors[] = {"headTop", "face", "neck", "tailTip"};
             if (!anchor || anchor->type != Value::JString || anchor->s.empty()) {
-                error = f + ".anchor 必须是 headTop / face / neck / tailTip 之一"; return false;
+                error = f + kuro_i18n::tr(".anchor 必须是 headTop / face / neck / tailTip 之一", ".anchor must be one of headTop / face / neck / tailTip", ".anchor должно быть одним из headTop / face / neck / tailTip"); return false;
             }
             bool ok = false;
             for (int k = 0; k < 4; ++k) if (anchor->s == anchors[k]) { deco.anchor = (SkinAnchorPoint)k; ok = true; }
@@ -743,7 +744,7 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
     // Per-part transparent pixel textures (1.6.0+)
     if (const Value* pts = root.get("partTextures"); pts && pts->type != Value::JNull) {
-        if (pts->type != Value::JObject) { error = "partTextures 必须是对象"; return false; }
+        if (pts->type != Value::JObject) { error = kuro_i18n::tr("partTextures 必须是对象", "partTextures must be an object", "partTextures должно быть объектом"); return false; }
         static const char* ptKeys[] = {
             "head", "body", "leftEar", "rightEar", "leftArm", "rightArm", "hindLeg", "tail",
             "leftIris", "rightIris", "leftHindPaw", "rightHindPaw"
@@ -752,27 +753,27 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
             const Value* pv = pts->get(k);
             if (!pv || pv->type == Value::JNull) continue;
             std::string f = std::string("partTextures.") + k;
-            if (pv->type != Value::JString) { error = f + " 必须是 base64 编码的 PNG"; return false; }
+            if (pv->type != Value::JString) { error = f + kuro_i18n::tr(" 必须是 base64 编码的 PNG", " must be a base64-encoded PNG", " должно быть PNG в кодировке base64"); return false; }
             if (pv->s.empty()) continue;
             SkinPartTexture tex;
-            if (!skinjson::base64Decode(pv->s, tex.png)) { error = f + " 必须是 base64 编码的 PNG"; return false; }
-            if (tex.png.size() > 512 * 1024) { error = f + " 超过 512 KB"; return false; }
+            if (!skinjson::base64Decode(pv->s, tex.png)) { error = f + kuro_i18n::tr(" 必须是 base64 编码的 PNG", " must be a base64-encoded PNG", " должно быть PNG в кодировке base64"); return false; }
+            if (tex.png.size() > 512 * 1024) { error = f + kuro_i18n::tr(" 超过 512 KB", " is larger than 512 KB", " больше 512 КБ"); return false; }
             if (!skinjson::pngSize(tex.png, tex.pixelWidth, tex.pixelHeight) ||
                 tex.pixelWidth < 1 || tex.pixelHeight < 1 ||
                 tex.pixelWidth > 512 || tex.pixelHeight > 512) {
-                error = f + " 不是有效的 PNG（或尺寸超过 512×512）";
+                error = f + kuro_i18n::tr(" 不是有效的 PNG（或尺寸超过 512×512）", " is not a valid PNG (or is larger than 512×512)", " — некорректный PNG (или больше 512×512)");
                 return false;
             }
             s.partTextures[k] = std::move(tex);
         }
     }
     if (const Value* pto = root.get("partTextureOptions"); pto && pto->type != Value::JNull) {
-        if (pto->type != Value::JObject) { error = "partTextureOptions 必须是对象"; return false; }
+        if (pto->type != Value::JObject) { error = kuro_i18n::tr("partTextureOptions 必须是对象", "partTextureOptions must be an object", "partTextureOptions должно быть объектом"); return false; }
         auto readOptBool = [&](const char* key, bool& dst) -> bool {
             const Value* v = pto->get(key);
             if (!v || v->type == Value::JNull) return true;
             if (v->type != Value::JBool) {
-                error = std::string("partTextureOptions.") + key + " 必须是布尔值";
+                error = std::string("partTextureOptions.") + key + kuro_i18n::tr(" 必须是布尔值", " must be a boolean", " должно быть логическим значением");
                 return false;
             }
             dst = v->b;
@@ -789,9 +790,9 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
         if (prev->type == Value::JString) {
             int w = 0, h = 0;
             if (!skinjson::base64Decode(prev->s, s.preview) || !skinjson::pngSize(s.preview, w, h) || s.preview.size() > 512 * 1024) {
-                error = "preview 必须是不超过 512 KB 的 base64 PNG"; return false;
+                error = kuro_i18n::tr("preview 必须是不超过 512 KB 的 base64 PNG", "preview must be a base64 PNG no larger than 512 KB", "preview должно быть PNG в base64 не больше 512 КБ"); return false;
             }
-        } else if (prev->type != Value::JNull) { error = "preview 必须是 base64 PNG 字符串"; return false; }
+        } else if (prev->type != Value::JNull) { error = kuro_i18n::tr("preview 必须是 base64 PNG 字符串", "preview must be a base64 PNG string", "preview должно быть строкой PNG в base64"); return false; }
     }
 
     s.id = contentId(bytes);
@@ -801,13 +802,13 @@ inline bool SkinSpec::parse(const std::string& bytes, SkinSpec& out, std::string
 
 inline bool SkinSpec::loadFile(const std::string& path, SkinSpec& out, std::string& error) {
     FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) { error = "无法打开文件"; return false; }
+    if (!f) { error = kuro_i18n::tr("无法打开文件", "Couldn't open the file", "Не удалось открыть файл"); return false; }
     std::string bytes;
     char buf[65536];
     size_t n;
     while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
         bytes.append(buf, n);
-        if (bytes.size() > MaxFileBytes) { std::fclose(f); error = "皮肤文件超过 2 MB 上限"; return false; }
+        if (bytes.size() > MaxFileBytes) { std::fclose(f); error = kuro_i18n::tr("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ"); return false; }
     }
     std::fclose(f);
     return parse(bytes, out, error);

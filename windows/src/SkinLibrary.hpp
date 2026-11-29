@@ -67,18 +67,18 @@ struct SkinLibrary {
 
     static bool readFile(const std::wstring& path, std::string& bytes, std::string& error) {
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) { error = "无法打开这个文件"; return false; }
+        if (h == INVALID_HANDLE_VALUE) { error = kuro_i18n::tr("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл"); return false; }
         LARGE_INTEGER size = {};
         if (!GetFileSizeEx(h, &size) || size.QuadPart > (LONGLONG)SkinSpec::MaxFileBytes) {
             CloseHandle(h);
-            error = size.QuadPart > (LONGLONG)SkinSpec::MaxFileBytes ? "皮肤文件超过 2 MB 上限" : "无法读取这个文件";
+            error = size.QuadPart > (LONGLONG)SkinSpec::MaxFileBytes ? kuro_i18n::tr("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ") : kuro_i18n::tr("无法读取这个文件", "Couldn't read this file", "Не удалось прочитать файл");
             return false;
         }
         bytes.assign((size_t)size.QuadPart, '\0');
         DWORD read = 0;
         BOOL ok = bytes.empty() || ReadFile(h, &bytes[0], (DWORD)bytes.size(), &read, nullptr);
         CloseHandle(h);
-        if (!ok || read != bytes.size()) { error = "无法读取这个文件"; return false; }
+        if (!ok || read != bytes.size()) { error = kuro_i18n::tr("无法读取这个文件", "Couldn't read this file", "Не удалось прочитать файл"); return false; }
         return true;
     }
 
@@ -108,17 +108,17 @@ struct SkinLibrary {
         if (!readFile(path, bytes, error)) return false;
         SkinSpec spec;
         if (!SkinSpec::parse(bytes, spec, error)) return false;
-        if (!ensureDir()) { error = "无法创建皮肤文件夹 " + wideToUtf8(dir()); return false; }
+        if (!ensureDir()) { error = kuro_i18n::tr("无法创建皮肤文件夹 ", "Couldn't create the skins folder ", "Не удалось создать папку скинов ") + wideToUtf8(dir()); return false; }
         std::wstring target = dir() + L"\\" + utf8ToWide(spec.id) + L".kurocat";
         std::wstring tmp = target + L".tmp";
         HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) { error = "无法写入皮肤文件夹 " + wideToUtf8(dir()); return false; }
+        if (h == INVALID_HANDLE_VALUE) { error = kuro_i18n::tr("无法写入皮肤文件夹 ", "Couldn't write to the skins folder ", "Нет записи в папку скинов ") + wideToUtf8(dir()); return false; }
         DWORD written = 0;
         BOOL ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr) && written == bytes.size();
         ok = CloseHandle(h) && ok;
         if (!ok || !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(tmp.c_str());
-            error = "保存皮肤失败（磁盘已满或没有权限？）";
+            error = kuro_i18n::tr("保存皮肤失败（磁盘已满或没有权限？）", "Couldn't save the skin (disk full or no permission?)", "Не удалось сохранить скин (диск заполнен или нет прав?)");
             return false;
         }
         idOut = spec.id;
@@ -236,12 +236,12 @@ struct SkinLibrary {
 
     bool rename(const std::string& id, const std::string& rawNewName, std::string& newIdOut, std::string& error) {
         if (id.size() != 16 || id.find_first_not_of("0123456789abcdef") != std::string::npos) {
-            error = "无效的皮肤 ID";
+            error = kuro_i18n::tr("无效的皮肤 ID", "Invalid skin ID", "Недопустимый ID скина");
             return false;
         }
         std::string cleaned = skinparse::trimmedUtf8(rawNewName, 40);
         if (cleaned.empty()) {
-            error = "皮肤名称不能为空";
+            error = kuro_i18n::tr("皮肤名称不能为空", "The skin name can't be empty", "Название скина не может быть пустым");
             return false;
         }
         std::wstring oldPath = dir() + L"\\" + utf8ToWide(id) + L".kurocat";
@@ -249,22 +249,22 @@ struct SkinLibrary {
         if (!readFile(oldPath, bytes, error)) return false;
         std::string updated;
         if (!replaceTopLevelName(bytes, cleaned, updated)) {
-            error = "无法定位皮肤 JSON 中的 name 字段";
+            error = kuro_i18n::tr("无法定位皮肤 JSON 中的 name 字段", "Couldn't find the name field in the skin JSON", "Не удалось найти поле name в JSON скина");
             return false;
         }
         SkinSpec checkSpec;
         if (!SkinSpec::parse(updated, checkSpec, error)) return false;
-        if (!ensureDir()) { error = "无法访问皮肤文件夹"; return false; }
+        if (!ensureDir()) { error = kuro_i18n::tr("无法访问皮肤文件夹", "Couldn't access the skins folder", "Нет доступа к папке скинов"); return false; }
         std::wstring newPath = dir() + L"\\" + utf8ToWide(checkSpec.id) + L".kurocat";
         std::wstring tmp = newPath + L".tmp";
         HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) { error = "无法写入皮肤文件"; return false; }
+        if (h == INVALID_HANDLE_VALUE) { error = kuro_i18n::tr("无法写入皮肤文件", "Couldn't write the skin file", "Не удалось записать файл скина"); return false; }
         DWORD written = 0;
         BOOL ok = WriteFile(h, updated.data(), (DWORD)updated.size(), &written, nullptr) && written == updated.size();
         ok = CloseHandle(h) && ok;
         if (!ok || !MoveFileExW(tmp.c_str(), newPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(tmp.c_str());
-            error = "保存重命名后的皮肤失败";
+            error = kuro_i18n::tr("保存重命名后的皮肤失败", "Couldn't save the renamed skin", "Не удалось сохранить переименованный скин");
             return false;
         }
         if (checkSpec.id != id) DeleteFileW(oldPath.c_str());
@@ -289,18 +289,18 @@ struct KeyboardSkinLibrary {
 
     static bool readFile(const std::wstring& path, std::string& bytes, std::string& error) {
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) { error = "无法打开这个文件"; return false; }
+        if (h == INVALID_HANDLE_VALUE) { error = kuro_i18n::tr("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл"); return false; }
         LARGE_INTEGER size = {};
         if (!GetFileSizeEx(h, &size) || size.QuadPart > (LONGLONG)KeyboardSkinSpec::MaxFileBytes) {
             CloseHandle(h);
-            error = size.QuadPart > (LONGLONG)KeyboardSkinSpec::MaxFileBytes ? "键盘皮肤文件超过 256 KB 上限" : "无法读取这个文件";
+            error = size.QuadPart > (LONGLONG)KeyboardSkinSpec::MaxFileBytes ? kuro_i18n::tr("键盘皮肤文件超过 256 KB 上限", "The keyboard skin file is larger than the 256 KB limit", "Файл скина клавиатуры больше допустимых 256 КБ") : kuro_i18n::tr("无法读取这个文件", "Couldn't read this file", "Не удалось прочитать файл");
             return false;
         }
         bytes.assign((size_t)size.QuadPart, '\0');
         DWORD read = 0;
         BOOL ok = bytes.empty() || ReadFile(h, &bytes[0], (DWORD)bytes.size(), &read, nullptr);
         CloseHandle(h);
-        if (!ok || read != bytes.size()) { error = "无法读取这个文件"; return false; }
+        if (!ok || read != bytes.size()) { error = kuro_i18n::tr("无法读取这个文件", "Couldn't read this file", "Не удалось прочитать файл"); return false; }
         return true;
     }
 
@@ -361,17 +361,17 @@ struct KeyboardSkinLibrary {
         if (!readFile(path, bytes, error)) return false;
         KeyboardSkinSpec spec;
         if (!KeyboardSkinSpec::parse(bytes, spec, error)) return false;
-        if (!ensureDir()) { error = "无法创建键盘皮肤文件夹 %APPDATA%\\KuroCat\\keyboards"; return false; }
+        if (!ensureDir()) { error = kuro_i18n::tr("无法创建键盘皮肤文件夹 %APPDATA%\\KuroCat\\keyboards", "Couldn't create the keyboard skins folder %APPDATA%\\KuroCat\\keyboards", "Не удалось создать папку скинов клавиатуры %APPDATA%\\KuroCat\\keyboards"); return false; }
         std::wstring target = directory() + L"\\" + utf8ToWide(spec.id) + L".kurokb";
         std::wstring tmp = target + L".tmp";
         HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) { error = "无法写入键盘皮肤文件夹 %APPDATA%\\KuroCat\\keyboards"; return false; }
+        if (h == INVALID_HANDLE_VALUE) { error = kuro_i18n::tr("无法写入键盘皮肤文件夹 %APPDATA%\\KuroCat\\keyboards", "Couldn't write to the keyboard skins folder %APPDATA%\\KuroCat\\keyboards", "Нет записи в папку скинов клавиатуры %APPDATA%\\KuroCat\\keyboards"); return false; }
         DWORD written = 0;
         BOOL ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr) && written == bytes.size();
         ok = CloseHandle(h) && ok;
         if (!ok || !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(tmp.c_str());
-            error = "保存键盘皮肤失败（磁盘已满或没有权限？）";
+            error = kuro_i18n::tr("保存键盘皮肤失败（磁盘已满或没有权限？）", "Couldn't save the keyboard skin (disk full or no permission?)", "Не удалось сохранить скин клавиатуры (диск заполнен или нет прав?)");
             return false;
         }
         idOut = spec.id;

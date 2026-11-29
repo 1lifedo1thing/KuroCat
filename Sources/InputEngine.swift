@@ -15,8 +15,21 @@ enum InputEngineStatus: String {
         self == .needsPermission || self == .needsRestart
     }
 
+    /// Raw values are the Chinese labels; this is what the UI shows.
+    var localizedDescription: String {
+        switch self {
+        case .fullHardware: return L(rawValue, "Hardware Input Active (HID + EventTap)", "Аппаратный ввод активен (HID + EventTap)")
+        case .hidOnly: return L(rawValue, "Hardware HID Active", "Аппаратный HID активен")
+        case .eventTapOnly: return L(rawValue, "Global EventTap Active", "Глобальный EventTap активен")
+        case .needsPermission: return L(rawValue, "Input Monitoring Permission Needed", "Нужен доступ к «Мониторингу ввода»")
+        case .needsRestart: return L(rawValue, "Authorized — Restart to Retry", "Доступ выдан — перезапустите")
+        }
+    }
+
     var permissionPillText: String {
-        self == .needsRestart ? "监听启动失败，点击重启重试 ↻" : "点击开启全局/游戏键盘监听 🔑"
+        self == .needsRestart
+            ? L("监听启动失败，点击重启重试 ↻", "Monitoring failed to start, click to restart ↻", "Отслеживание не запустилось, нажмите для перезапуска ↻")
+            : L("点击开启全局/游戏键盘监听 🔑", "Click to enable global / in-game keyboard monitoring 🔑", "Нажмите, чтобы включить отслеживание клавиатуры 🔑")
     }
 }
 
