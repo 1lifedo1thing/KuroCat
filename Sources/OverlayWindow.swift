@@ -1787,7 +1787,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
                 // Row 1: Skins Folder path + Choose / Open / Reset
                 let r1 = 3 + rh
-                card.addSubview(makeLabel(tr("皮肤目录", "Skins Dir", "Папка скинов"), yPos: r1, width: 80))
+                card.addSubview(makeLabel(tr("皮肤目录", "Skins Dir", "Папка"), yPos: r1, width: 80))
                 let dirDisplay = (SkinLibrary.directory.path as NSString).abbreviatingWithTildeInPath
                 let dirLbl = NSTextField(labelWithString: dirDisplay)
                 dirLbl.font = .systemFont(ofSize: 11.5)
@@ -1834,7 +1834,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
                 // Row 3: Eye Color
                 let r3 = 3 + rh * 3
-                card.addSubview(makeLabel(tr("瞳色", "Eye Color", "Цвет глаз"), yPos: r3, width: 80))
+                card.addSubview(makeLabel(tr("瞳色", "Eye Color", "Глаза"), yPos: r3, width: 80))
                 let eyeP = NSPopUpButton(frame: NSRect(x: 104, y: r3 + 8, width: 360, height: 24), pullsDown: false)
                 for eye in EyeColorTheme.allCases {
                     eyeP.addItem(withTitle: eye.localizedName)
@@ -1877,7 +1877,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 rVal.frame = NSRect(x: 334, y: r6 + 11, width: 44, height: 18)
                 card.addSubview(rVal)
                 rotValLabel = rVal
-                card.addSubview(makeBtn(tr("回正 0°", "Reset 0°", "Сбросить на 0°"), variant: .secondary, action: #selector(onResetRotation), frame: NSRect(x: 386, y: r6 + 8, width: 78, height: 24)))
+                card.addSubview(makeBtn(tr("回正 0°", "Reset 0°", "На 0°"), variant: .secondary, action: #selector(onResetRotation), frame: NSRect(x: 386, y: r6 + 8, width: 78, height: 24)))
                 addRowDivider(card, yPos: r6 + rh)
 
                 // Row 7: Scale slider
@@ -2064,8 +2064,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(footerLine)
 
         let batchBtnTitle = customCount > 0
-            ? tr("批量删除皮肤 (\(customCount))", "Batch Delete (\(customCount))", "Удалить несколько (\(customCount))")
-            : tr("批量删除皮肤", "Batch Delete", "Удалить несколько")
+            ? tr("批量删除皮肤 (\(customCount))", "Batch Delete (\(customCount))", "Удалить скины (\(customCount))")
+            : tr("批量删除皮肤", "Batch Delete", "Удалить скины")
         let batchBtn = makeBtn(
             batchBtnTitle,
             variant: customCount > 0 ? .danger : .secondary,
@@ -2077,7 +2077,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(batchBtn)
 
         let importFooterBtn = makeBtn(
-            tr("导入皮肤…", "Import Skin…", "Импортировать скин…"),
+            tr("导入皮肤…", "Import Skin…", "Импорт скина…"),
             variant: .primary,
             action: #selector(onTapDressingRoom),
             frame: NSRect(x: winW - padX - 128, y: winH - 40, width: 128, height: 28),

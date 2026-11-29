@@ -2031,7 +2031,7 @@ static void showSettingsWindow() {
         gtk_box_pack_start(GTK_BOX(coatActions), app.setDeleteSkinBtn, FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(g), coatActions, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("皮肤目录", "Skins Dir", "Папка скинов")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("皮肤目录", "Skins Dir", "Папка")), 0, r, 1, 1);
         app.setSkinsDirLabel = leftLabel(abbreviatedSkinsDirText().c_str());
         gtk_label_set_ellipsize(GTK_LABEL(app.setSkinsDirLabel), PANGO_ELLIPSIZE_MIDDLE);
         gtk_widget_set_hexpand(app.setSkinsDirLabel, TRUE);
@@ -2069,7 +2069,7 @@ static void showSettingsWindow() {
         gtk_box_pack_start(GTK_BOX(sDirActions), app.setResetSkinsDirBtn, FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(g), sDirActions, 2, r++, 1, 1);
 
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("瞳色切换", "Eye Color", "Цвет глаз")), 0, r, 1, 1);
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("瞳色切换", "Eye Color", "Глаза")), 0, r, 1, 1);
         app.setEyeCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setEyeCombo, TRUE);
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setEyeCombo), tr("经典荧光黄绿", "Neon Chartreuse", "Неоновый шартрёз"));
@@ -2448,14 +2448,14 @@ static void showSettingsWindow() {
     GtkWidget* sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_box_pack_start(GTK_BOX(outer), sep, FALSE, FALSE, 2);
     GtkWidget* footerRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    app.setBatchDeleteSkinBtn = gtk_button_new_with_label(tr("批量删除皮肤", "Batch Delete", "Удалить несколько"));
+    app.setBatchDeleteSkinBtn = gtk_button_new_with_label(tr("批量删除皮肤", "Batch Delete", "Удалить скины"));
     gtk_style_context_add_class(gtk_widget_get_style_context(app.setBatchDeleteSkinBtn), "kuro-danger");
     g_signal_connect(app.setBatchDeleteSkinBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
         confirmBatchDeleteSkins();
     }), nullptr);
     gtk_box_pack_start(GTK_BOX(footerRow), app.setBatchDeleteSkinBtn, FALSE, FALSE, 0);
 
-    GtkWidget* importBtn = gtk_button_new_with_label(tr("导入皮肤…", "Import Skin…", "Импортировать скин…"));
+    GtkWidget* importBtn = gtk_button_new_with_label(tr("导入皮肤…", "Import Skin…", "Импорт скина…"));
     gtk_style_context_add_class(gtk_widget_get_style_context(importBtn), "kuro-primary");
     g_signal_connect(importBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { showDressingRoom(); }), nullptr);
     gtk_box_pack_end(GTK_BOX(footerRow), importBtn, FALSE, FALSE, 0);
