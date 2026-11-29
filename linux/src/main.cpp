@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <unistd.h>
 #include "KeyMap.hpp"
+#include "../../shared/UpdateVerify.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "CatRenderer.hpp"
@@ -41,11 +42,15 @@ static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
 __attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KUROCAT_VERSION_STR;
-static constexpr const char* UPDATE_PAGE_URL = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+// Release page shown when an update cannot be installed automatically. The in-app updater only
+// installs a tarball whose SHA-256 matches the digest GitHub publishes for the release asset
+// (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
+static constexpr const char* UPDATE_PAGE_URL = "https://github.com/chanke17/KuroCat/releases/latest";
+static constexpr const char* UPDATE_MIRROR_PAGE_URL = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
 #if defined(__aarch64__) || defined(_M_ARM64)
-static constexpr const char* UPDATE_TAR_URL = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-Linux-arm64.tar.gz?sharecode=JVAABIVZ7L";
+static constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Linux-arm64.tar.gz";
 #else
-static constexpr const char* UPDATE_TAR_URL = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-Linux-x86_64.tar.gz?sharecode=JVAABIVZ7L";
+static constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Linux-x86_64.tar.gz";
 #endif
 
 struct LinuxApp {
@@ -136,6 +141,9 @@ struct LinuxApp {
 
     std::string availableUpdateVersion;
     std::string availableUpdateUrl;
+    std::string availableUpdateSha256; // GitHub-published SHA-256 of UPDATE_ASSET_NAME; empty = notify only
+    std::string availableUpdateGithubPath;
+    std::string availableUpdateMirrorPath;
     bool isUpdating = false;
     bool isCheckingUpdates = false;
     bool pendingManualUpdateCheck = false;
@@ -543,6 +551,9 @@ struct LinuxUpdateResult {
     std::string notesZh;
     std::string notesEn;
     std::string notes;
+    std::string sha256;
+    std::string githubPath;
+    std::string mirrorPath;
 };
 
 static void appendUtf8CodePoint(std::string& out, unsigned int cp) {
@@ -762,8 +773,10 @@ static std::string extractVersionFromHtml(const std::string& html) {
 }
 
 static std::string fetchUrlBody(const char* url) {
-    std::string cmd = std::string("curl -fsSL --max-time 8 -A KuroCat/") + APP_VERSION + " '" + url +
-        "' 2>/dev/null || wget -qO- --timeout=8 '" + url + "' 2>/dev/null";
+    // Constant URLs only (no user/remote input), so plain single quotes are safe here.
+    std::string cmd = std::string("curl -fsSL --max-time 8 -A KuroCat/") + APP_VERSION +
+        " -H 'Accept: application/vnd.github+json' '" + url +
+        "' 2>/dev/null || wget -qO- --timeout=8 --header='Accept: application/vnd.github+json' '" + url + "' 2>/dev/null";
     std::string body;
     if (FILE* fp = popen(cmd.c_str(), "r")) {
         char buf[1024];
@@ -789,29 +802,48 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
         auto* res = new LinuxUpdateResult();
         res->manual = manual;
 
-        std::string body = fetchUrlBody("https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L");
-        std::string tag = extractJsonField(body, "tag_name");
-        std::string url = extractJsonField(body, "html_url");
-        std::string notesZh = extractFirstJsonField(body, { "changelog_zh", "notes_zh" });
-        std::string notesEn = extractFirstJsonField(body, { "changelog_en", "notes_en" });
-        std::string notes = extractFirstJsonField(body, { "changelog", "notes", "release_notes", "body" });
+        // Release notes are display-only text from the mirror's version.json (they never decide what
+        // gets installed), so they are shown whichever source supplied the version below.
+        std::string mirrorBody = fetchUrlBody("https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L");
+        res->notesZh = extractFirstJsonField(mirrorBody, { "changelog_zh", "notes_zh" });
+        res->notesEn = extractFirstJsonField(mirrorBody, { "changelog_en", "notes_en" });
+        res->notes = extractFirstJsonField(mirrorBody, { "changelog", "notes", "release_notes", "body" });
 
-        if (tag.empty()) {
-            std::string html = fetchUrlBody(UPDATE_PAGE_URL);
-            tag = extractVersionFromHtml(html);
-            notesZh.clear();
-            notesEn.clear();
-            notes.clear();
-        }
-
-        if (!tag.empty()) {
+        // 1) GitHub Releases: version + the SHA-256 digest GitHub computed for our asset.
+        std::string apiUrl = std::string("https://") + kuro_update::GITHUB_API_HOST + kuro_update::GITHUB_API_LATEST_PATH;
+        kuro_update::ReleaseAsset rel = kuro_update::parseGitHubRelease(fetchUrlBody(apiUrl.c_str()), UPDATE_ASSET_NAME);
+        if (rel.ok) {
             res->ok = true;
-            res->latestTag = tag;
-            res->releaseUrl = url.empty() ? UPDATE_PAGE_URL : url;
-            res->notesZh = notesZh;
-            res->notesEn = notesEn;
-            res->notes = notes;
-            res->hasUpdate = isSemVerNewer(tag, APP_VERSION);
+            res->latestTag = rel.tag;
+            res->releaseUrl = rel.pageUrl;
+            res->hasUpdate = isSemVerNewer(rel.tag, APP_VERSION);
+            if (rel.verifiable) {
+                res->sha256 = rel.sha256;
+                res->githubPath = rel.githubPath;
+                res->mirrorPath = rel.mirrorPath;
+            }
+            // Notes in the mirror's version.json may describe a different release than GitHub's latest.
+            if (extractJsonField(mirrorBody, "tag_name") != rel.tag) {
+                res->notesZh.clear();
+                res->notesEn.clear();
+                res->notes.clear();
+            }
+        } else {
+            // 2) GitHub unreachable (common in mainland China): the mirror may still tell us a newer
+            //    version exists, but without a GitHub digest we only offer the download page.
+            std::string tag = extractJsonField(mirrorBody, "tag_name");
+            if (tag.empty()) {
+                tag = extractVersionFromHtml(fetchUrlBody(UPDATE_MIRROR_PAGE_URL));
+                res->notesZh.clear();
+                res->notesEn.clear();
+                res->notes.clear();
+            }
+            if (kuro_update::isSafeVersionTag(tag)) {
+                res->ok = true;
+                res->latestTag = tag;
+                res->releaseUrl = UPDATE_MIRROR_PAGE_URL;
+                res->hasUpdate = isSemVerNewer(tag, APP_VERSION);
+            }
         }
 
         g_idle_add(+[](gpointer data) -> gboolean {
@@ -826,6 +858,9 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
             if (g_app && r->ok && r->hasUpdate) {
                 g_app->availableUpdateVersion = r->latestTag;
                 g_app->availableUpdateUrl = r->releaseUrl;
+                g_app->availableUpdateSha256 = r->sha256;
+                g_app->availableUpdateGithubPath = r->githubPath;
+                g_app->availableUpdateMirrorPath = r->mirrorPath;
                 if (!isManual && g_app->settings.suppressAutoUpdatePrompt) {
                     delete r;
                     return G_SOURCE_REMOVE;
@@ -842,6 +877,12 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                         + "\n\nClick \"Update Now\" to download and restart automatically.\nClick \"Later\" to stop automatic prompts (you can still check manually from the menu).")
                     : (std::string("当前版本：v") + APP_VERSION + "\n最新版本：" + r->latestTag + notesBlock
                         + "\n\n点击「立即更新」将在后台自动下载并重启。\n点击「暂不更新」后续将不再自动弹窗提醒（随时可在右键菜单点击「检查更新」）。");
+                if (!kuro_update::isLowerHex64(r->sha256)) {
+                    // GitHub (the source of the checksum) was unreachable: "Update Now" only opens the download page.
+                    secondary += en
+                        ? "\n\nAutomatic install is unavailable right now because the update could not be verified against GitHub. \"Update Now\" will open the download page instead."
+                        : "\n\n暂时无法连接 GitHub 校验更新包，不能自动安装；点击「立即更新」将打开下载页。";
+                }
                 GtkWidget* dlg = gtk_message_dialog_new(
                     nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
                     en ? "New KuroCat %s Available" : "发现 KuroCat 新版本 %s", r->latestTag.c_str());
@@ -913,9 +954,17 @@ static void writeUserDesktopEntry(const std::string& exePath) {
 
 static void startInAppUpdate() {
     if (!g_app || g_app->isUpdating) return;
+    if (!kuro_update::isLowerHex64(g_app->availableUpdateSha256) || g_app->availableUpdateGithubPath.empty()) {
+        // No GitHub-published checksum for this release: never install unverified bytes.
+        openUrlInBrowser(g_app->availableUpdateUrl.empty() ? UPDATE_PAGE_URL : g_app->availableUpdateUrl);
+        return;
+    }
     g_app->isUpdating = true;
+    const std::string expectedSha = g_app->availableUpdateSha256;
+    const std::string githubUrl = std::string("https://") + kuro_update::GITHUB_HOST + g_app->availableUpdateGithubPath;
+    const std::string mirrorUrl = std::string("https://") + kuro_update::MIRROR_HOST + g_app->availableUpdateMirrorPath;
 
-    std::thread([]() {
+    std::thread([expectedSha, githubUrl, mirrorUrl]() {
         bool ok = false;
         char exeBuf[PATH_MAX] = {};
         ssize_t exeLen = readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
@@ -932,10 +981,23 @@ static void startInAppUpdate() {
         std::string newBin = workDir + "/kurocat";
 
         if (!exePath.empty()) {
-            std::string dlCmd = "mkdir -p " + shQuote(workDir) + " && (curl -fsSL --max-time 60 -o " + shQuote(tarPath) +
-                " " + shQuote(UPDATE_TAR_URL) + " || wget -qO " + shQuote(tarPath) + " --timeout=60 " + shQuote(UPDATE_TAR_URL) +
-                ") && tar -xzf " + shQuote(tarPath) + " -C " + shQuote(workDir);
-            if (std::system(dlCmd.c_str()) == 0) {
+            // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
+            bool verified = false;
+            std::string mk = "rm -rf " + shQuote(workDir) + " && mkdir -p " + shQuote(workDir);
+            if (std::system(mk.c_str()) == 0) {
+                for (const std::string& src : { githubUrl, mirrorUrl }) {
+                    std::string dl = "rm -f " + shQuote(tarPath) + " && (curl -fsSL --proto '=https' --max-time 120 -o " + shQuote(tarPath) +
+                        " " + shQuote(src) + " 2>/dev/null || wget -qO " + shQuote(tarPath) + " --https-only --timeout=120 " + shQuote(src) + " 2>/dev/null)";
+                    if (std::system(dl.c_str()) != 0) continue;
+                    if (kuro_update::digestsMatch(kuro_update::sha256FileHex(tarPath.c_str()), expectedSha)) {
+                        verified = true;
+                        break;
+                    }
+                    std::fprintf(stderr, "[KuroCat] Update from %s rejected: SHA-256 mismatch\n", src.c_str());
+                }
+            }
+            std::string untar = "tar -xzf " + shQuote(tarPath) + " -C " + shQuote(workDir) + " --no-same-owner";
+            if (verified && std::system(untar.c_str()) == 0) {
                 struct stat st{};
                 if (stat(newBin.c_str(), &st) == 0 && st.st_size > 10000) {
                     size_t slash = exePath.rfind('/');

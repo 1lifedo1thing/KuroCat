@@ -14,5 +14,6 @@
    - `bash scripts/check-skins.sh`
    - `bash scripts/check-eye-closure.sh`
    - `c++ -std=c++17 -O2 -I shared tests/skin-format/parse_test.cpp -o /tmp/parse_test && /tmp/parse_test`
+   - `c++ -std=c++17 -O2 -I shared tests/update-verify/update_verify_test.cpp -o /tmp/update_verify_test && /tmp/update_verify_test`（改动自动更新逻辑时）
    - `./build.sh`（macOS）
 5. **改后必更新文档**：每次完成 Bug 修复、功能变更或发版后，必须同步更新 `docs/PRODUCT_PROGRESS.md` 中的待办状态与版本履历。
