@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
+#include "../../shared/Gamepad.hpp"
 #include "../../shared/SkinSpec.hpp"
 #include "../../shared/UiLanguage.hpp"
 
@@ -38,6 +39,7 @@ enum class EyeColorTheme : int {
 };
 
 struct CatSettings {
+    kuropad::Preferences gamepad;
     bool showKeyBadges = true;
     bool showMouseBadges = true;
     bool showKeyLegends = true;
@@ -103,7 +105,10 @@ struct CatSettings {
             std::string k = line.substr(0, eq);
             std::string v = line.substr(eq + 1);
             try {
-                if (k == "showKeyBadges") showKeyBadges = (std::stoi(v) != 0);
+                if (k == "gamepadMode") gamepad.mode = std::clamp(std::stoi(v),0,4);
+                else if (k == "gamepadDefault") gamepad.fallback = std::clamp(std::stoi(v),0,3);
+                else if (k == "gamepadLayouts") gamepad.load(v);
+                else if (k == "showKeyBadges") showKeyBadges = (std::stoi(v) != 0);
                 else if (k == "showMouseBadges") showMouseBadges = (std::stoi(v) != 0);
                 else if (k == "showKeyLegends") showKeyLegends = (std::stoi(v) != 0);
                 else if (k == "footEasterEgg") footEasterEgg = (std::stoi(v) != 0);
@@ -158,7 +163,10 @@ struct CatSettings {
         mkdir(dir.c_str(), 0755);
         std::ofstream f(dir + "/config.ini");
         if (!f.is_open()) return;
-        f << "showKeyBadges=" << (showKeyBadges ? 1 : 0) << "\n"
+        f << "gamepadMode=" << gamepad.mode << "\n"
+          << "gamepadDefault=" << gamepad.fallback << "\n"
+          << "gamepadLayouts=" << gamepad.serialized() << "\n"
+          << "showKeyBadges=" << (showKeyBadges ? 1 : 0) << "\n"
           << "showMouseBadges=" << (showMouseBadges ? 1 : 0) << "\n"
           << "showKeyLegends=" << (showKeyLegends ? 1 : 0) << "\n"
           << "footEasterEgg=" << (footEasterEgg ? 1 : 0) << "\n"
@@ -397,6 +405,14 @@ public:
     int totalPetSessions = 0;
     float sleepiness = 0.0f;
     bool isMusicPlaying = false;
+    kuropad::Pose gamepad;
+    double lastGamepadActivity = 0;
+    bool hadGamepad = false;
+    bool gamepadConnected() const { return gamepad.layout > 0; }
+    bool holdsGamepad() const {
+        return gamepadConnected() && scruffDrag.value <= 0.005f &&
+               lieIntensity.value <= 0.22f && sleepiness < 0.45f && dizzyIntensity.value <= 0.10f;
+    }
     float musicIntensity = 0.0f;
     float musicPhase = 0.0f;
     float yawnAmount = 0.0f;
@@ -713,7 +729,11 @@ public:
             }
         }
 
-        double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
+        if (gamepadConnected() && (!hadGamepad || gamepad.keys || std::abs(gamepad.x)+std::abs(gamepad.y) > 0.04f)) {
+            lastGamepadActivity = now;
+        }
+        hadGamepad = gamepadConnected();
+        double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
         double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
@@ -1276,7 +1296,12 @@ public:
         float musicNod = std::fabs(std::sin(musicPhase)) * 0.14f * musicRhythm;
         float musicSway = std::sin(musicPhase * 0.5f) * 0.068f * musicRhythm;
 
-        if (sleepiness > 0.45f) {
+        if (holdsGamepad()) {
+            lookX = gamepad.x*0.34f;
+            lookY = 0.23f+gamepad.y*0.21f;
+            headYaw.target = lookX;
+            headPitch.target = lookY;
+        } else if (sleepiness > 0.45f) {
             headYaw.target = 0.0f;
             headPitch.target = 0.45f * sleepiness * (1.0f - 0.35f * classicSleepBlend);
         } else {

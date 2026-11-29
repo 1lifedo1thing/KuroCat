@@ -12,6 +12,7 @@
 #define _UNICODE
 #endif
 #include <windows.h>
+#include <xinput.h>
 #include <shellapi.h>
 #include <winhttp.h>
 // MSVC's GDI+ headers call unqualified min()/max() inside inline helpers; NOMINMAX
@@ -41,6 +42,7 @@ using std::max;
 #include "../../shared/UpdateVerify.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
+#include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 
@@ -57,6 +59,7 @@ using std::max;
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "hid.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -64,7 +67,7 @@ using std::max;
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.6.1";
+constexpr const wchar_t* APP_VERSION = L"1.6.2";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -204,6 +207,7 @@ struct RenderedPoseSnapshot {
     bool showStats = false;
     int language = 0;
     bool isMusicPlaying = false;
+    int gamepadFrame = -1;
     bool foregroundBlocksKeys = false;
     bool leftMouseDown = false;
     bool rightMouseDown = false;
@@ -226,7 +230,7 @@ struct RenderedPoseSnapshot {
                flipHorizontal == o.flipHorizontal && rotationDeg10 == o.rotationDeg10 &&
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
-               isMusicPlaying == o.isMusicPlaying && foregroundBlocksKeys == o.foregroundBlocksKeys &&
+               isMusicPlaying == o.isMusicPlaying && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
                totalKeystrokesToday == o.totalKeystrokesToday && totalPetSessions == o.totalPetSessions &&
@@ -248,6 +252,10 @@ struct AppState {
     CatSettings settings;
     InputEngine input;
     CatPhysics physics;
+    WindowsGamepadInput gamepadInput;
+    HWND gamepadPrompt = nullptr;
+    std::string gamepadID;
+    bool gamepadDeferred = false;
     SkinLibrary skins;
     KeyboardSkinLibrary kbLibrary;
     HWND dressingRoom = nullptr;    // 「换装间」 import window (nullptr when closed)
@@ -1281,6 +1289,7 @@ void recoverAfterSystemEvent(AppState& app) {
     double now = nowSeconds();
     app.input.resetAllState();
     app.input.registerRawInput(app.hwnd);
+    app.gamepadInput.start(app.hwnd);
     app.input.installKeyboardHook(app.hwnd, true);
     if (app.settings.obsCaptureMode > 0 && app.settings.obsHideDesktop) {
         applyOBSMode(app);
@@ -2427,6 +2436,7 @@ enum CtrlId : int {
     ID_CHK_PET,
     ID_CHK_ALWAYS_HUNT,
     ID_CHK_BADGES,
+    ID_GAMEPAD_COMBO,
     ID_CHK_MOUSE_BADGES,
     ID_CHK_LEGENDS,
     ID_CHK_MARQUEE,
@@ -2603,6 +2613,7 @@ void rebuildCombosAndSync(AppState& app) {
     setChk(ID_CHK_PET, app.settings.petInteraction);
     setChk(ID_CHK_ALWAYS_HUNT, app.settings.alwaysHunt);
     setChk(ID_CHK_BADGES, app.settings.showKeyBadges);
+    SendDlgItemMessageW(hwnd,ID_GAMEPAD_COMBO,CB_SETCURSEL,app.settings.gamepad.mode,0);
     setChk(ID_CHK_MOUSE_BADGES, app.settings.showMouseBadges);
     setChk(ID_CHK_LEGENDS, app.settings.showKeyLegends);
     setChk(ID_CHK_MARQUEE, app.settings.keyboardMarquee);
@@ -2714,6 +2725,7 @@ bool pickFolderDialog(HWND owner, const wchar_t* title, const std::wstring& init
 } // namespace settings_ui
 
 void showSettingsWindow(AppState& app);
+static void fillGamepadSettings(HWND combo,int lang);
 
 void refreshSettingsWindow(AppState& app) {
     if (app.settingsWnd && IsWindow(app.settingsWnd)) {
@@ -2998,6 +3010,13 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             if (code == CBN_SELCHANGE) {
                 int sel = (int)SendMessageW((HWND)lParam, CB_GETCURSEL, 0, 0);
                 if (sel < 0) return 0;
+                if (id == ID_GAMEPAD_COMBO) {
+                    app->settings.gamepad.mode = sel;
+                    app->gamepadDeferred = false;
+                    app->settings.saveToRegistry();
+                    app->forceRedraw = true;
+                    return 0;
+                }
                 if (id == ID_COAT_COMBO) {
                     app->settings.overrideSkinIris = false;
                     if (sel < 6) {
@@ -3248,7 +3267,7 @@ void showSettingsWindow(AppState& app) {
     float dpiScale = GetDeviceCaps(screen, LOGPIXELSY) / 96.0f;
     ReleaseDC(nullptr, screen);
 
-    const int W = 520, H = 548;
+    const int W = 520, H = 570;
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     RECT frameRc = { 0, 0, 0, 0 };
     AdjustWindowRectEx(&frameRc, style, FALSE, 0);
@@ -3397,6 +3416,10 @@ void showSettingsWindow(AppState& app) {
         y += dy;
         addTabCtrl(1, L"BUTTON", tr(L"始终保持狩猎姿态", L"Always Stay in Hunting Pose", L"Всегда в охотничьей позе"),
                    BS_AUTOCHECKBOX | WS_TABSTOP, xL, y, 220, 22, ID_CHK_ALWAYS_HUNT);
+        y += dy + 6;
+        addTabCtrl(1,L"STATIC",tr(L"手柄模式",L"Gamepad Layout",L"Геймпад"),SS_LEFT,xL,y+3,96,20,0);
+        const auto padCb = addTabCtrl(1,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,140,y,344,160,ID_GAMEPAD_COMBO);
+        fillGamepadSettings(padCb,lang);
     }
 
     // --- Tab 2: System ---
@@ -3791,26 +3814,23 @@ void showChangelogWindow(AppState& app) {
         : (lang == UI_LANG_RU)
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
-    std::wstring body = (lang == UI_LANG_RU)
-        ? L"- Движок пиксельных слоёв на 12 частей («стопка прозрачных листов»): рисование по всей видимой области, обтравочные маски, блокировка прозрачности, режимы наложения и трансформация выделения в мастерской скинов.\n"
-          L"- Настоящая 3D-голова на сфере + изгибающиеся текстуры лап и хвоста: с кешем, поворот головы, дыхание и сон выглядят естественно; можно рисовать свои глаза, нос и рот.\n"
-          L"- Лапки без перекрытий: нарисованные кончики лап и задние лапки сидящего кота больше не закрываются стандартными цветными пятнами.\n"
-          L"- Большой холст в мастерской и плавающий кот: просторная мастерская, превью кота можно двигать и масштабировать, поддержка .kurocat v2."
-        : (lang == UI_LANG_EN)
-        ? L"- 12-Part Transparent Pixel Layer Engine: full-area painting, clipping masks, alpha lock, blend modes & selection transform in Skin Workshop.\n"
-          L"- True 3D Spherical Head + Curved Limb/Tail Warps: cached 3D head turns and Bezier strips, plus direct custom irises, nose & mouth.\n"
-          L"- Unoccluded Paws: hand-painted paw tips & sitting hind paws render directly without default cuffs/pads covering them.\n"
-          L"- Full-Bleed Workshop & Floating Pet: enlarged workspace, draggable/resizable preview & .kurocat v2 support."
-        : L"\u2022 12 \u90E8\u4F4D\u300C\u4E00\u53E0\u900F\u660E\u7EB8\u300D\u50CF\u7D20\u56FE\u5C42\u5F15\u64CE\uFF1A\u652F\u6301\u5DE5\u574A\u5168\u53EF\u89C1\u533A\u76F4\u7ED8\u3001\u88C1\u526A\u8499\u7248\u3001\u900F\u660E\u9501\u3001\u6DF7\u5408\u6A21\u5F0F\u4E0E\u9009\u533A\u53D8\u6362\u3002\n"
-          L"\u2022 \u771F 3D \u7403\u9762\u5934\u90E8 + \u56DB\u80A2/\u5C3E\u5DF4\u5F2F\u66F2\u8D34\u56FE\uFF1A\u5E26\u7F13\u5B58\uFF0C\u8F6C\u5934\u3001\u547C\u5438\u4E0E\u8DB4\u7761\u81EA\u7136\u8DDF\u52A8\uFF1B\u652F\u6301\u72EC\u7ACB\u773C\u7403\u8D34\u56FE\u4E0E\u9F3B/\u5634\u76F4\u7ED8\u3002\n"
-          L"\u2022 \u722A\u5C16\u4E0E\u5750\u59FF\u540E\u722A\u76F4\u7ED8\uFF1A\u81EA\u5B9A\u4E49\u76AE\u80A4\u4E0D\u518D\u88AB\u9ED8\u8BA4\u8272\u5757\u906E\u6321\uFF0C\u5DE5\u574A\u3001\u5B98\u7F51\u4E0E\u4E09\u7AEF\u684C\u5BA0\u5B8C\u5168\u540C\u6B65\u3002\n"
-          L"\u2022 \u76AE\u80A4\u5DE5\u574A\u5927\u753B\u677F + \u60AC\u6D6E\u900F\u660E\u9884\u89C8\uFF1A\u5168\u5C4F\u7ED8\u753B\u7A7A\u95F4\u3001\u81EA\u7531\u62D6\u52A8/\u7F29\u653E\u5C0F\u732B\u4E0E .kurocat v2 \u5BFC\u5165\u5BFC\u51FA\u3002";
+    std::wstring body = pickLang(lang,
+        L"• 手柄模式：经典小黑猫用长尾绕三圈悬住面朝自己的手柄，单键抬同侧爪，双键抬双爪，按键实时显示气泡。首次连接可选 Xbox、PlayStation 或 Nintendo Switch，之后可在设置切换。\n\n"
+        L"• 常驻狩猎：可保持捕猎大圆眼，暂停自动睡眠和快速晃鼠触发的眩晕。\n\n"
+        L"• 三语和键帽：支持简体中文、English、Русский。键盘气泡按当前系统键盘布局显示。\n\n"
+        L"• 安全与兼容：更新安装前对照 GitHub Release 校验 SHA-256，macOS 另验签名。修复多屏全屏检测、Windows/Linux 听歌时约 30 FPS 的动画调度及 Linux Wayland 光标跟随。",
+        L"• Gamepad mode: Classic Black Cat holds a controller facing it with three tail coils. One button lifts the matching paw, two lift both, and badges show presses live. Choose Xbox, PlayStation, or Nintendo Switch on first connection or in Settings.\n\n"
+        L"• Always Hunt keeps the wide hunting eyes and pauses automatic sleep and dizziness from rapid mouse movement.\n\n"
+        L"• Chinese, English, and Russian interfaces. Keyboard badges follow the current system keyboard layout.\n\n"
+        L"• Safer updates verify GitHub Release SHA-256 before installation, plus the app signature on macOS. This release also fixes multi-monitor fullscreen detection, ~30 FPS music animation on Windows/Linux, and Wayland pointer tracking on Linux.",
+        L"• Геймпад: чёрный кот удерживает повёрнутый к нему контроллер тремя витками хвоста. Одна кнопка поднимает соответствующую лапку, две — обе. Нажатия видны в подсказках. Раскладку Xbox, PlayStation или Nintendo Switch можно выбрать при подключении и изменить в настройках.\n\n"
+        L"• Постоянная охота: кот сохраняет большие охотничьи глаза. Автоматический сон и головокружение от резких движений мыши приостанавливаются.\n\n"
+        L"• Интерфейс на китайском, английском и русском. Подсказки клавиш следуют текущей системной раскладке.\n\n"
+        L"• Перед установкой обновления сверяется SHA-256 из GitHub Release, а на macOS также проверяется подпись приложения. Исправлены полноэкранный режим на нескольких мониторах, анимация под музыку (~30 FPS на Windows и Linux) и отслеживание указателя в Wayland на Linux."
+    );
     showUpdateResultWindow(
-        app, UpdateDialogKind::UpToDate, title, heading, body, false, true,
-        L"https://chanke17.github.io/KuroCat-Workshop/",
-        pickLang(lang, L"\u77E5\u9053\u4E86", L"Got It", L"Понятно"),
-        pickLang(lang, L"\u6253\u5F00\u76AE\u80A4\u5DE5\u574A", L"Open Skin Workshop", L"Открыть мастерскую скинов"),
-        L"");
+        app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
+        L"", pickLang(lang,L"知道了",L"Got It",L"Понятно"), L"", L"");
 }
 
 void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
@@ -4326,6 +4346,127 @@ void showContextMenu(AppState& app, POINT screenPt) {
     }
 }
 
+enum { PadPicker = 201, PadConfirm = 202, PadLater = 203 };
+
+static void fillGamepadSettings(HWND combo,int lang) {
+    for (const auto* name : {
+        pickLang(lang,L"自动询问",L"Ask Automatically",L"Спрашивать при подключении"),
+        L"Xbox",L"PlayStation",L"Nintendo Switch",
+        pickLang(lang,L"关闭手柄模式",L"Off",L"Выключено")
+    }) {
+        SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+    }
+}
+
+static void dismissGamepadPrompt(AppState& app) {
+    if (app.gamepadPrompt) DestroyWindow(app.gamepadPrompt);
+}
+
+static LRESULT CALLBACK gamepadPromptProc(HWND hwnd,UINT msg,WPARAM wParam,LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    auto* app = reinterpret_cast<AppState*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if (!app) return DefWindowProcW(hwnd,msg,wParam,lParam);
+    switch (msg) {
+        case WM_COMMAND:
+            if (LOWORD(wParam) == PadConfirm) {
+                const int layout = static_cast<int>(SendDlgItemMessageW(hwnd,PadPicker,CB_GETCURSEL,0,0))+1;
+                app->settings.gamepad.confirm(app->gamepadID,layout);
+                app->settings.saveToRegistry();
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (LOWORD(wParam) == PadLater || LOWORD(wParam) == IDCANCEL) {
+                app->gamepadDeferred = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            app->gamepadDeferred = true;
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_CTLCOLORSTATIC:
+            SetBkColor(reinterpret_cast<HDC>(wParam),RGB(255,255,255));
+            SetTextColor(reinterpret_cast<HDC>(wParam),RGB(38,39,48));
+            return reinterpret_cast<LRESULT>(GetStockObject(WHITE_BRUSH));
+        case WM_NCDESTROY:
+            if (app->gamepadPrompt == hwnd) app->gamepadPrompt = nullptr;
+            break;
+    }
+    return DefWindowProcW(hwnd,msg,wParam,lParam);
+}
+
+static void showGamepadPrompt(AppState& app,int recommendation) {
+    if (app.gamepadPrompt) return;
+    const auto instance = GetModuleHandleW(nullptr);
+    constexpr wchar_t cls[] = L"KuroCatGamepadPicker";
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = gamepadPromptProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr,IDC_ARROW);
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+    wc.lpszClassName = cls;
+    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    const auto lang = app.settings.language;
+    auto tr = [lang](const wchar_t* zh,const wchar_t* en,const wchar_t* ru) {
+        return pickLang(lang,zh,en,ru);
+    };
+    const DWORD style = WS_CAPTION|WS_SYSMENU;
+    const HDC screen = GetDC(nullptr);
+    const int dpi = screen ? GetDeviceCaps(screen,LOGPIXELSY) : 96;
+    if (screen) ReleaseDC(nullptr,screen);
+    auto px = [&](int n) { return MulDiv(n,dpi,96); };
+    RECT size{0,0,px(450),px(132)};
+    AdjustWindowRectEx(&size,style,FALSE,WS_EX_TOOLWINDOW|WS_EX_CONTROLPARENT);
+    const int width = size.right-size.left, height = size.bottom-size.top;
+    auto hwnd = CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_CONTROLPARENT,cls,
+        tr(L"首次连接手柄 · 请选择键位分布",L"Gamepad Connected · Choose Button Layout",L"Геймпад подключён · Выберите раскладку"),
+        style,(work.left+work.right-width)/2,(work.top+work.bottom-height)/2,width,height,
+        app.settingsWnd,nullptr,instance,&app);
+    if (!hwnd) return;
+    app.gamepadPrompt = hwnd;
+    auto child = [&](const wchar_t* type,const wchar_t* title,DWORD flags,int x,int y,int w,int h,int id) {
+        const auto control = CreateWindowExW(0,type,title,WS_VISIBLE|WS_CHILD|flags,px(x),px(y),px(w),px(h),hwnd,
+                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr);
+        SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+        return control;
+    };
+    child(L"STATIC",tr(L"按键气泡按所选键位显示。",L"Button badges use your chosen layout.",
+                       L"Подсказки кнопок следуют выбранной раскладке."),SS_LEFT,18,15,410,22,0);
+    const auto combo = child(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,18,42,414,150,PadPicker);
+    for (const auto* name : {
+        tr(L"Xbox · 下 A 右 B · 错位摇杆",L"Xbox · Bottom A, right B · Offset sticks",
+           L"Xbox · A снизу, B справа · Асимметричные стики"),
+        tr(L"PlayStation · ✕ ○ □ △ · 对称摇杆",L"PlayStation · ✕ ○ □ △ · Symmetric sticks",
+           L"PlayStation · ✕ ○ □ △ · Симметричные стики"),
+        tr(L"Nintendo Switch · 下 B 右 A · 错位摇杆",L"Nintendo Switch · Bottom B, right A · Offset sticks",
+           L"Nintendo Switch · B снизу, A справа · Асимметричные стики")
+    }) SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+    SendMessageW(combo,CB_SETCURSEL,recommendation-1,0);
+    child(L"BUTTON",tr(L"稍后",L"Later",L"Позже"),BS_PUSHBUTTON|WS_TABSTOP,247,88,88,28,PadLater);
+    child(L"BUTTON",tr(L"确认",L"Confirm",L"Выбрать"),BS_DEFPUSHBUTTON|WS_TABSTOP,344,88,88,28,PadConfirm);
+    ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+}
+
+static void updateGamepad(AppState& app,double now,float dt,bool classic) {
+    const auto device = app.gamepadInput.poll(now,app.settings.gamepad.mode != 4);
+    if (app.gamepadID != device.id) {
+        dismissGamepadPrompt(app);
+        app.gamepadID = device.id;
+        app.gamepadDeferred = false;
+        app.physics.gamepad = {};
+    }
+    const int layout = device.id.empty() ? 0 : app.settings.gamepad.choice(device);
+    if (device.id.empty() || layout) dismissGamepadPrompt(app);
+    else if (!app.gamepadDeferred) showGamepadPrompt(app,device.recommendation);
+    app.physics.gamepad.update(device.input,classic ? layout : 0,std::clamp(dt,0.0f,0.15f));
+}
+
 bool physicsLooksSane(const CatPhysics& p) {
     const float vals[] = {
         p.leftPaw.x.value, p.leftPaw.y.value, p.rightPaw.x.value, p.rightPaw.y.value,
@@ -4377,6 +4518,7 @@ void tickAndRender(AppState& app) {
 
     const SkinSpec& curSkin = activeSkin(app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
+    updateGamepad(app,now,dt,curSkin.builtIn && curSkin.id == "builtin:0");
     app.physics.step(dt, wr, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
@@ -4474,6 +4616,7 @@ void tickAndRender(AppState& app) {
     curPose.showStats = app.settings.showMouseBadges;
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
+    curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.leftMouseDown = app.input.leftMouseDown;
     curPose.rightMouseDown = app.input.rightMouseDown;
@@ -4551,7 +4694,7 @@ void tickAndRender(AppState& app) {
 
 double desiredFrameInterval(const AppState& app, double now) {
     if (!app.isVisible || app.hiddenByFullscreen) return 0.25; // 4 Hz when hidden
-    bool active = !app.input.activeKeys.empty() ||
+    bool active = app.physics.gamepad.keys != 0 || !app.input.activeKeys.empty() ||
                   app.input.leftMouseDown || app.input.rightMouseDown || app.input.otherMouseDown ||
                   app.demoActive || app.isDragging || app.activeResizeCorner >= 0 ||
                   app.isRotating || app.pendingMenuAfterAlt ||
@@ -4589,12 +4732,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_INPUT:
             if (app) {
+                app->gamepadInput.raw(reinterpret_cast<HRAWINPUT>(lParam));
                 app->input.handleRawInput(lParam);
                 app->nextFrameTime = std::min(app->nextFrameTime, nowSeconds());
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         case WM_INPUT_DEVICE_CHANGE:
             if (app) {
+                app->gamepadInput.changed(wParam,reinterpret_cast<HANDLE>(lParam));
                 app->input.invalidateDeviceCache();
                 app->forceRedraw = true;
             }
@@ -5456,6 +5601,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     DragAcceptFiles(app.hwnd, TRUE);   // drop a .kurocat onto the cat to wear it
     allowDropsWhenElevated(app.hwnd);
     app.input.registerRawInput(app.hwnd);
+    app.gamepadInput.start(app.hwnd);
     app.input.installKeyboardHook(app.hwnd);
     if (app.settings.obsCaptureMode > 0 && app.settings.obsHideDesktop) {
         applyOBSMode(app);
@@ -5542,6 +5688,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 running = false;
                 exitCode = (int)msg.wParam;
                 break;
+            }
+            if (app.gamepadPrompt && msg.hwnd &&
+                (msg.hwnd == app.gamepadPrompt || IsChild(app.gamepadPrompt,msg.hwnd))) {
+                if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                    SendMessageW(app.gamepadPrompt,WM_COMMAND,PadLater,0);
+                    continue;
+                }
+                if (IsDialogMessageW(app.gamepadPrompt,&msg)) continue;
             }
             if (app.updateWnd && IsWindow(app.updateWnd) && msg.hwnd &&
                 (msg.hwnd == app.updateWnd || IsChild(app.updateWnd, msg.hwnd)) &&

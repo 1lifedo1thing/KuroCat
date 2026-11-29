@@ -120,6 +120,24 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
+    var gamepadMode: Int {
+        get { min(4,max(0,UserDefaults.standard.integer(forKey: "KuroCat.GamepadMode"))) }
+        set { UserDefaults.standard.set(newValue,forKey: "KuroCat.GamepadMode") }
+    }
+    var gamepadDefault: Int {
+        UserDefaults.standard.integer(forKey: "KuroCat.GamepadDefault")
+    }
+    var gamepadLayouts: [String: Int] {
+        UserDefaults.standard.dictionary(forKey: "KuroCat.GamepadLayouts") as? [String: Int] ?? [:]
+    }
+    func confirmGamepad(_ id: String, layout: Int) {
+        guard (1...3).contains(layout) else { return }
+        var layouts = gamepadLayouts
+        layouts[id] = layout
+        UserDefaults.standard.set(layouts,forKey: "KuroCat.GamepadLayouts")
+        UserDefaults.standard.set(layout,forKey: "KuroCat.GamepadDefault")
+    }
+
     var showKeyBadges: Bool {
         didSet { UserDefaults.standard.set(showKeyBadges, forKey: "KuroCat.ShowKeyBadges") }
     }
@@ -406,6 +424,115 @@ struct ScriptedFrameInput {
 
 // MARK: - Cat Physics & Procedural Animation State
 
+struct GamepadInput {
+    var keys: UInt32 = 0
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var lt: CGFloat = 0
+    var rt: CGFloat = 0
+}
+
+struct GamepadPose {
+    static let labels = [
+        ["A","B","X","Y","LB","RB","LT","RT","LS","RS","View","Menu","▲","▼","◄","►"],
+        ["✕","○","□","△","L1","R1","L2","R2","L3","R3","Create","Options","▲","▼","◄","►"],
+        ["B","A","Y","X","L","R","ZL","ZR","LS","RS","-","+","▲","▼","◄","►"]
+    ]
+    static let badgeColors = [
+        [0x28724E,0xAA3F4B,0x3F68A2,0x9A6B17],
+        [0x4E70AE,0xAD5269,0x8B5D91,0x428679],
+        [0x4C4965,0x4C4965,0x4C4965,0x4C4965]
+    ]
+    static func left(_ key: Int) -> Bool { key == 4 || key == 6 || key == 8 || key == 10 || key >= 12 }
+    static func bit(_ key: Int) -> UInt32 { 1 << key }
+    var layout = 0
+    private(set) var keys: UInt32 = 0
+    private(set) var x: CGFloat = 0
+    private(set) var y: CGFloat = 0
+    private(set) var leftLift: CGFloat = 0
+    private(set) var rightLift: CGFloat = 0
+    private var recoil: CGFloat = 0
+    private var recoilX: CGFloat = 0
+    private(set) var badges = Array(repeating: CGFloat(0), count: 16)
+    private var order = Array(repeating: 0, count: 16)
+    private var nextOrder = 0
+
+    mutating func update(_ input: GamepadInput, layout selected: Int, dt: CGFloat) {
+        guard (1...3).contains(selected) else { self = GamepadPose(); return }
+        layout = selected
+        let dt = max(0, min(0.15, dt))
+        func ease(_ from: CGFloat, _ to: CGFloat, _ rate: CGFloat) -> CGFloat {
+            from + (to-from)*(1-exp(-dt*rate))
+        }
+        func deadzone(_ value: CGFloat) -> CGFloat {
+            (value < 0 ? -1 : 1) * min(1,max(0,(abs(value)-0.16)/0.84))
+        }
+        x = ease(x,deadzone(input.x),13)
+        y = ease(y,deadzone(input.y),13)
+        var pressed = input.keys
+        if input.lt >= (keys & Self.bit(6) != 0 ? 0.40 : 0.55) { pressed |= Self.bit(6) }
+        if input.rt >= (keys & Self.bit(7) != 0 ? 0.40 : 0.55) { pressed |= Self.bit(7) }
+        let edges = pressed & ~keys
+        var leftCount = 0
+        var count = (pressed & 0xFFF).nonzeroBitCount
+        if pressed & 0xF000 != 0 { count += 1; leftCount += 1 }
+        for key in 0..<16 {
+            let pressedKey = pressed & Self.bit(key) != 0
+            if key < 12 && pressedKey && Self.left(key) { leftCount += 1 }
+            if edges & Self.bit(key) != 0 {
+                nextOrder += 1
+                order[key] = nextOrder
+                recoil = 1
+                recoilX = Self.left(key) ? -1 : 1
+            }
+            badges[key] = ease(badges[key],pressedKey ? 1 : 0,pressedKey ? 32 : 12)
+        }
+        keys = pressed
+        if edges == 0 { recoil = ease(recoil,0,13) }
+        leftLift = ease(leftLift,count >= 2 || leftCount > 0 ? 1 : 0,22)
+        rightLift = ease(rightLift,count >= 2 || count > leftCount ? 1 : 0,22)
+    }
+
+    func newest(onLeft: Bool) -> [Int] {
+        Array((0..<16).filter { Self.left($0) == onLeft && badges[$0] >= 0.035 }
+            .sorted {
+                let a = keys & Self.bit($0) != 0, b = keys & Self.bit($1) != 0
+                return a != b ? a : order[$0] > order[$1]
+            }.prefix(2))
+    }
+
+    func angle(_ time: CGFloat) -> CGFloat {
+        sin(time*2.6)*0.016 + (rightLift-leftLift)*0.075 + x*0.034 + recoilX*recoil*0.043
+    }
+
+    func centerY(_ time: CGFloat) -> CGFloat {
+        KuroRig.gamepadCenterY+sin(time*3.2)*1.8+y*1.2+recoil*2.1
+    }
+
+    var scale: CGFloat { 1+recoil*0.023 }
+
+    func map(_ px: CGFloat, _ py: CGFloat, time: CGFloat, seatX: CGFloat) -> CGPoint {
+        let turn = angle(time)
+        return CGPoint(x: seatX + (px*cos(turn)-py*sin(turn))*scale,
+                       y: centerY(time) + (px*sin(turn)+py*cos(turn))*scale)
+    }
+
+    func paw(onLeft: Bool, time: CGFloat, seatX: CGFloat, seatY: CGFloat) -> CGPoint {
+        let sign: CGFloat = onLeft ? -1 : 1
+        let amount = onLeft ? leftLift : rightLift
+        var x = sign*KuroRig.gamepadPawX, y = KuroRig.gamepadPawY
+        if let key = newest(onLeft:onLeft).first, keys & Self.bit(key) != 0 {
+            if key == 1 || key == 14 { x += sign*KuroRig.gamepadPawStepX }
+            if [2,15,10,11].contains(key) { x -= sign*KuroRig.gamepadPawStepX }
+            if [0,13,8,9].contains(key) { y += KuroRig.gamepadPawStepY }
+            if [3,12,6,7].contains(key) { y -= KuroRig.gamepadPawStepY }
+        }
+        let target = map(x,y,time:time,seatX:seatX)
+        let restX = seatX+sign*KuroRig.gamepadPawRestX, restY = seatY+KuroRig.gamepadPawRestY
+        return CGPoint(x: restX+(target.x-restX)*amount,y: restY+(target.y-restY)*amount)
+    }
+}
+
 final class CatPhysics {
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
@@ -564,6 +691,13 @@ final class CatPhysics {
     // Sleepy idle state
     private(set) var sleepiness: CGFloat = 0 // 0 = awake, 1 = napping
     var isMusicPlaying: Bool = false
+    var gamepad = GamepadPose()
+    private var lastGamepadActivity: CFTimeInterval = 0
+    private var hadGamepad = false
+    var gamepadConnected: Bool { gamepad.layout != 0 }
+    var holdsGamepad: Bool {
+        gamepadConnected && scruffDrag.value <= 0.005 && lieIntensity.value <= 0.22 && sleepiness < 0.45 && dizzyIntensity.value <= 0.10
+    }
     private(set) var musicIntensity: CGFloat = 0 // 0 = no headphones, 1 = wearing headphones & vibing
     private(set) var musicPhase: CGFloat = 0     // continuous beat phase (~112 BPM)
     private(set) var yawnAmount: CGFloat = 0 // 0 = closed, 1 = peak wide yawn before sleep
@@ -967,7 +1101,11 @@ final class CatPhysics {
         }
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
-        let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
+        if gamepadConnected && (!hadGamepad || gamepad.keys != 0 || abs(gamepad.x)+abs(gamepad.y) > 0.04) {
+            lastGamepadActivity = now
+        }
+        hadGamepad = gamepadConnected
+        let lastAnyActivity = max(max(curLastKeyTime, curLastMouseMove), max(lastPetTime,lastGamepadActivity))
         let alwaysHunt = CatSettings.shared.alwaysHunt
         let idleSeconds = !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
@@ -1516,8 +1654,8 @@ final class CatPhysics {
         let cursorNX = curMag > 0.001 ? (curDx / curMag) * clampedCur : 0
         let cursorNY = curMag > 0.001 ? (curDy / curMag) * clampedCur : 0
 
-        let lookTargetX: CGFloat
-        let lookTargetY: CGFloat
+        var lookTargetX: CGFloat
+        var lookTargetY: CGFloat
         if typingRecently && !mouseMovedRecently, let keyPt = lastTypedPoint {
             let kdx = max(-0.85, min(0.85, (keyPt.x - eyeOriginCanvas.x) / 95.0))
             let kdy = max(-0.3, min(0.92, (keyPt.y - eyeOriginCanvas.y) / 125.0))
@@ -1551,7 +1689,12 @@ final class CatPhysics {
         let musicNod = abs(sin(musicPhase)) * 0.14 * musicRhythm
         let musicSway = sin(musicPhase * 0.5) * 0.068 * musicRhythm
 
-        if sleepiness > 0.45 {
+        if holdsGamepad {
+            lookTargetX = gamepad.x * 0.34
+            lookTargetY = 0.23 + gamepad.y * 0.21
+            headYaw.target = lookTargetX
+            headPitch.target = lookTargetY
+        } else if sleepiness > 0.45 {
             headYaw.target = 0
             headPitch.target = 0.45 * sleepiness * (1.0 - classicSleepBlend)
         } else {
@@ -2639,5 +2782,76 @@ enum KuroRig {
     static let lieSquash: CGFloat = 0.42
     static let squashWiden: CGFloat = 0.55
     static let lieWiden: CGFloat = 0.03
+
+    static let gamepadHitHalfWidth: CGFloat = 62.0
+    static let gamepadHitTop: CGFloat = -28.0
+    static let gamepadHitBottom: CGFloat = 30.0
+    static let gamepadCenterY: CGFloat = 174.0
+    static let gamepadTailWidth: CGFloat = 8.6
+    static let gamepadTailRadiusX: CGFloat = 1.5
+    static let gamepadTailRadiusY: CGFloat = 18.0
+    static let gamepadTailHalfSpan: CGFloat = 19.0
+    static let gamepadTailRootX: CGFloat = 30.0
+    static let gamepadTailRootY: CGFloat = -5.0
+    static let gamepadTailBendX: CGFloat = 66.0
+    static let gamepadTailBendY: CGFloat = -23.0
+    static let gamepadPawX: CGFloat = 51.0
+    static let gamepadPawY: CGFloat = -21.0
+    static let gamepadBadgeX: CGFloat = 67.0
+    static let gamepadBadgeY: CGFloat = -49.0
+    static let gamepadTailFirstX: CGFloat = 75.0
+    static let gamepadTailFirstY: CGFloat = 7.0
+    static let gamepadTailSecondX: CGFloat = 91.0
+    static let gamepadTailSecondY: CGFloat = 16.0
+    static let gamepadTailReturnX: CGFloat = -13.0
+    static let gamepadTailReturnY: CGFloat = -17.0
+    static let gamepadTailBridgeX: CGFloat = 30.0
+    static let gamepadTailBridgeY: CGFloat = -20.0
+    static let gamepadTailTipC1X: CGFloat = -23.0
+    static let gamepadTailTipC1Y: CGFloat = -21.0
+    static let gamepadTailTipC2X: CGFloat = -27.0
+    static let gamepadTailTipC2Y: CGFloat = -12.0
+    static let gamepadTailTipX: CGFloat = -22.0
+    static let gamepadTailTipY: CGFloat = -11.0
+    static let gamepadPawStepX: CGFloat = 3.4
+    static let gamepadPawStepY: CGFloat = 2.2
+    static let gamepadPawRestX: CGFloat = 16.0
+    static let gamepadPawRestY: CGFloat = 12.0
+    static let gamepadShapes: [(color: UInt32, outline: Bool, layouts: Int, path: [[CGFloat]])] = [
+        (0x535866, false, 7, [[-29.0, -19.6, 11.0, 5.0]]),
+        (0x535866, false, 7, [[18.0, -19.6, 11.0, 5.0]]),
+        (0x272A32, false, 4, [[-39.0, -18.0], [39.0, -18.0], [42.0, -18.0, 42.0, -18.0, 42.0, -15.0], [42.0, -13.0], [42.0, -10.0, 42.0, -10.0, 39.0, -10.0], [-39.0, -10.0], [-42.0, -10.0, -42.0, -10.0, -42.0, -13.0], [-42.0, -15.0], [-42.0, -18.0, -42.0, -18.0, -39.0, -18.0]]),
+        (0x7F8595, false, 4, [[-36.6, -16.9], [36.6, -16.9], [37.0, -16.9, 37.0, -16.9, 37.0, -16.5], [37.0, -16.499999999999996], [37.0, -16.099999999999998, 37.0, -16.099999999999998, 36.6, -16.099999999999998], [-36.6, -16.099999999999998], [-37.0, -16.099999999999998, -37.0, -16.099999999999998, -37.0, -16.499999999999996], [-37.0, -16.5], [-37.0, -16.9, -37.0, -16.9, -36.6, -16.9]]),
+        (0x414552, true, 5, [[-44.0, -25.0], [-32.0, -25.0], [-29.0, -25.0, -29.0, -25.0, -29.0, -22.0], [-29.0, -15.0], [-29.0, -12.0, -29.0, -12.0, -32.0, -12.0], [-44.0, -12.0], [-47.0, -12.0, -47.0, -12.0, -47.0, -15.0], [-47.0, -22.0], [-47.0, -25.0, -47.0, -25.0, -44.0, -25.0]]),
+        (0x414552, true, 5, [[44.0, -25.0], [32.0, -25.0], [29.0, -25.0, 29.0, -25.0, 29.0, -22.0], [29.0, -15.0], [29.0, -12.0, 29.0, -12.0, 32.0, -12.0], [44.0, -12.0], [47.0, -12.0, 47.0, -12.0, 47.0, -15.0], [47.0, -22.0], [47.0, -25.0, 47.0, -25.0, 44.0, -25.0]]),
+        (0x393D46, true, 2, [[-44.0, -25.0], [-34.0, -25.0], [-29.0, -25.0, -29.0, -25.0, -29.0, -20.0], [-29.0, -17.0], [-29.0, -12.0, -29.0, -12.0, -34.0, -12.0], [-44.0, -12.0], [-49.0, -12.0, -49.0, -12.0, -49.0, -17.0], [-49.0, -20.0], [-49.0, -25.0, -49.0, -25.0, -44.0, -25.0]]),
+        (0x393D46, true, 2, [[44.0, -25.0], [34.0, -25.0], [29.0, -25.0, 29.0, -25.0, 29.0, -20.0], [29.0, -17.0], [29.0, -12.0, 29.0, -12.0, 34.0, -12.0], [44.0, -12.0], [49.0, -12.0, 49.0, -12.0, 49.0, -17.0], [49.0, -20.0], [49.0, -25.0, 49.0, -25.0, 44.0, -25.0]]),
+        (0x656C7D, false, 3, [[-46.0, -20.4], [-30.0, -20.4], [-27.0, -20.4, -27.0, -20.4, -27.0, -17.4], [-27.0, -13.399999999999999], [-27.0, -10.399999999999999, -27.0, -10.399999999999999, -30.0, -10.399999999999999], [-46.0, -10.399999999999999], [-49.0, -10.399999999999999, -49.0, -10.399999999999999, -49.0, -13.399999999999999], [-49.0, -17.4], [-49.0, -20.4, -49.0, -20.4, -46.0, -20.4]]),
+        (0x656C7D, false, 3, [[46.0, -20.4], [30.0, -20.4], [27.0, -20.4, 27.0, -20.4, 27.0, -17.4], [27.0, -13.399999999999999], [27.0, -10.399999999999999, 27.0, -10.399999999999999, 30.0, -10.399999999999999], [46.0, -10.399999999999999], [49.0, -10.399999999999999, 49.0, -10.399999999999999, 49.0, -13.399999999999999], [49.0, -17.4], [49.0, -20.4, 49.0, -20.4, 46.0, -20.4]]),
+        (0x454B57, false, 4, [[-46.0, -20.4], [-30.0, -20.4], [-27.0, -20.4, -27.0, -20.4, -27.0, -17.4], [-27.0, -13.399999999999999], [-27.0, -10.399999999999999, -27.0, -10.399999999999999, -30.0, -10.399999999999999], [-46.0, -10.399999999999999], [-49.0, -10.399999999999999, -49.0, -10.399999999999999, -49.0, -13.399999999999999], [-49.0, -17.4], [-49.0, -20.4, -49.0, -20.4, -46.0, -20.4]]),
+        (0x454B57, false, 4, [[46.0, -20.4], [30.0, -20.4], [27.0, -20.4, 27.0, -20.4, 27.0, -17.4], [27.0, -13.399999999999999], [27.0, -10.399999999999999, 27.0, -10.399999999999999, 30.0, -10.399999999999999], [46.0, -10.399999999999999], [49.0, -10.399999999999999, 49.0, -10.399999999999999, 49.0, -13.399999999999999], [49.0, -17.4], [49.0, -20.4, 49.0, -20.4, 46.0, -20.4]]),
+        (0x8F96A5, false, 7, [[-43.7, -23.5], [-33.3, -23.5], [-33.0, -23.5, -33.0, -23.5, -33.0, -23.2], [-33.0, -23.1], [-33.0, -22.8, -33.0, -22.8, -33.3, -22.8], [-43.7, -22.8], [-44.0, -22.8, -44.0, -22.8, -44.0, -23.1], [-44.0, -23.2], [-44.0, -23.5, -44.0, -23.5, -43.7, -23.5]]),
+        (0x8F96A5, false, 7, [[43.7, -23.5], [33.3, -23.5], [33.0, -23.5, 33.0, -23.5, 33.0, -23.2], [33.0, -23.1], [33.0, -22.8, 33.0, -22.8, 33.3, -22.8], [43.7, -22.8], [44.0, -22.8, 44.0, -22.8, 44.0, -23.1], [44.0, -23.2], [44.0, -23.5, 44.0, -23.5, 43.7, -23.5]]),
+        (0xA0A7B9, true, 3, [[-31.0, -14.0], [-13.0, -17.0, 13.0, -17.0, 31.0, -14.0], [47.0, -17.0, 52.0, -7.0, 57.0, 13.0], [63.0, 32.0, 52.0, 33.0, 43.0, 25.0], [37.0, 21.0, 34.0, 16.0, 28.0, 12.0], [12.0, 14.0, -12.0, 14.0, -28.0, 12.0], [-34.0, 16.0, -37.0, 21.0, -43.0, 25.0], [-52.0, 33.0, -63.0, 32.0, -57.0, 13.0], [-52.0, -7.0, -47.0, -17.0, -31.0, -14.0]]),
+        (0xE3E5EE, false, 3, [[-30.0, -13.0], [-12.0, -16.0, 12.0, -16.0, 30.0, -13.0], [46.0, -16.0, 51.0, -6.0, 56.0, 13.0], [61.0, 30.0, 52.0, 31.0, 44.0, 24.0], [38.0, 20.0, 34.0, 15.0, 28.0, 11.0], [12.0, 13.0, -12.0, 13.0, -28.0, 11.0], [-34.0, 15.0, -38.0, 20.0, -44.0, 24.0], [-52.0, 31.0, -61.0, 30.0, -56.0, 13.0], [-51.0, -6.0, -46.0, -16.0, -30.0, -13.0]]),
+        (0x4A4C59, true, 4, [[-31.0, -14.0], [-13.0, -17.0, 13.0, -17.0, 31.0, -14.0], [47.0, -17.0, 52.0, -7.0, 57.0, 13.0], [63.0, 32.0, 52.0, 33.0, 43.0, 25.0], [37.0, 21.0, 34.0, 16.0, 28.0, 12.0], [12.0, 14.0, -12.0, 14.0, -28.0, 12.0], [-34.0, 16.0, -37.0, 21.0, -43.0, 25.0], [-52.0, 33.0, -63.0, 32.0, -57.0, 13.0], [-52.0, -7.0, -47.0, -17.0, -31.0, -14.0]]),
+        (0x606473, false, 4, [[-30.0, -13.0], [-12.0, -16.0, 12.0, -16.0, 30.0, -13.0], [46.0, -16.0, 51.0, -6.0, 56.0, 13.0], [61.0, 30.0, 52.0, 31.0, 44.0, 24.0], [38.0, 20.0, 34.0, 15.0, 28.0, 11.0], [12.0, 13.0, -12.0, 13.0, -28.0, 11.0], [-34.0, 15.0, -38.0, 20.0, -44.0, 24.0], [-52.0, 31.0, -61.0, 30.0, -56.0, 13.0], [-51.0, -6.0, -46.0, -16.0, -30.0, -13.0]]),
+        (0x353946, false, 2, [[-40.0, -13.0], [40.0, -13.0], [38.0, -10.0, 36.0, -8.0, 34.0, -5.0], [29.0, 1.0, 26.0, 9.0, 24.0, 12.0], [-24.0, 12.0], [-26.0, 9.0, -29.0, 1.0, -34.0, -5.0], [-36.0, -8.0, -38.0, -10.0, -40.0, -13.0]]),
+        (0x3D404E, false, 4, [[-40.0, -13.0], [40.0, -13.0], [38.0, -10.0, 36.0, -8.0, 34.0, -5.0], [29.0, 1.0, 26.0, 9.0, 24.0, 12.0], [-24.0, 12.0], [-26.0, 9.0, -29.0, 1.0, -34.0, -5.0], [-36.0, -8.0, -38.0, -10.0, -40.0, -13.0]]),
+        (0x629DD3, false, 2, [[-35.0, -11.0], [-24.0, -14.0, 24.0, -14.0, 35.0, -11.0], [31.0, -9.0], [-22.0, -12.0, -29.0, -9.0, -31.0, -9.0], [-35.0, -11.0]]),
+        (0xACDFF8, false, 2, [[-33.0, -11.0], [-18.0, -14.0, 18.0, -14.0, 33.0, -11.0], [31.0, -10.0], [-19.0, -12.8, -22.0, -12.8, -31.0, -10.0]]),
+        (0xA6ADBF, false, 1, [[-24.5, -10.6], [24.5, -10.6], [27.5, -10.6, 27.5, -10.6, 27.5, -7.6], [27.5, 7.4], [27.5, 10.4, 27.5, 10.4, 24.5, 10.4], [-24.5, 10.4], [-27.5, 10.4, -27.5, 10.4, -27.5, 7.4], [-27.5, -7.6], [-27.5, -10.6, -27.5, -10.6, -24.5, -10.6]]),
+        (0xD5D9E6, false, 1, [[-24.400000000000002, -9.8], [24.400000000000002, -9.8], [26.6, -9.8, 26.6, -9.8, 26.6, -7.6000000000000005], [26.6, 7.399999999999998], [26.6, 9.599999999999998, 26.6, 9.599999999999998, 24.400000000000002, 9.599999999999998], [-24.400000000000002, 9.599999999999998], [-26.6, 9.599999999999998, -26.6, 9.599999999999998, -26.6, 7.399999999999998], [-26.6, -7.6000000000000005], [-26.6, -9.8, -26.6, -9.8, -24.400000000000002, -9.8]]),
+        (0xE9EBF3, false, 1, [[-22.6, 7.4], [22.6, 7.4], [23.0, 7.4, 23.0, 7.4, 23.0, 7.800000000000001], [23.0, 7.9], [23.0, 8.3, 23.0, 8.3, 22.6, 8.3], [-22.6, 8.3], [-23.0, 8.3, -23.0, 8.3, -23.0, 7.9], [-23.0, 7.800000000000001], [-23.0, 7.4, -23.0, 7.4, -22.6, 7.4]]),
+        (0x9EA5B6, false, 1, [[-3.15, -7.4], [3.15, -7.4], [4.0, -7.4, 4.0, -7.4, 4.0, -6.550000000000001], [4.0, -6.45], [4.0, -5.6000000000000005, 4.0, -5.6000000000000005, 3.15, -5.6000000000000005], [-3.15, -5.6000000000000005], [-4.0, -5.6000000000000005, -4.0, -5.6000000000000005, -4.0, -6.45], [-4.0, -6.550000000000001], [-4.0, -7.4, -4.0, -7.4, -3.15, -7.4]]),
+        (0xF4F4FA, false, 3, [[-45.0, -8.0], [-50.0, -2.0, -55.0, 14.0, -53.0, 21.0], [-51.0, 21.0], [-52.0, 14.0, -48.0, 0.0, -44.0, -7.0]]),
+        (0xF4F4FA, false, 3, [[45.0, -8.0], [50.0, -2.0, 55.0, 14.0, 53.0, 21.0], [51.0, 21.0], [52.0, 14.0, 48.0, 0.0, 44.0, -7.0]]),
+        (0x858C9F, false, 4, [[-45.0, -8.0], [-50.0, -2.0, -55.0, 14.0, -53.0, 21.0], [-51.0, 21.0], [-52.0, 14.0, -48.0, 0.0, -44.0, -7.0]]),
+        (0x858C9F, false, 4, [[45.0, -8.0], [50.0, -2.0, 55.0, 14.0, 53.0, 21.0], [51.0, 21.0], [52.0, 14.0, 48.0, 0.0, 44.0, -7.0]]),
+        (0xA3AABD, false, 3, [[-47.0, 6.4, 1.7, 1.7]]),
+        (0xA3AABD, false, 3, [[45.3, 6.4, 1.7, 1.7]]),
+        (0xA0A7BD, false, 4, [[-47.0, 6.4, 1.7, 1.7]]),
+        (0xA0A7BD, false, 4, [[45.3, 6.4, 1.7, 1.7]]),
+    ]
 }
 // </rig:generated>

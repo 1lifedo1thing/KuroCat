@@ -109,6 +109,7 @@ COMMON_FLAGS=(
     -framework QuartzCore
     -framework IOKit
     -framework CoreAudio
+    -framework GameController
     -framework ApplicationServices
     -framework Carbon
 )

@@ -3,6 +3,7 @@ import AppKit
 import CoreAudio
 import CryptoKit
 import Security
+import GameController
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum RenderCadence {
@@ -41,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windowWatchdogTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
     private var lastMusicCheckTime: CFTimeInterval = 0
+    private weak var activeGamepad: GCController?
+    private var gamepadPrompt: NSPanel?
+    private var gamepadPicker: NSPopUpButton?
+    private var gamepadPromptID: String?
+    private var postponedGamepads = Set<String>()
     private var musicAudioSustainedSince: CFTimeInterval = 0
     private var cachedMusicPlaying: Bool = false
     private let musicCheckQueue = DispatchQueue(label: "com.kurocat.musiccheck", qos: .utility)
@@ -71,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.2"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -130,6 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         engine.start()
+        NotificationCenter.default.addObserver(self, selector: #selector(gamepadConnectionChanged),
+                                               name: .GCControllerDidConnect, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(gamepadConnectionChanged),
+                                               name: .GCControllerDidDisconnect, object: nil)
 
         setupStatusItem()
         updateStatusItemToolTip()
@@ -264,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func handleScreenOrSystemSleep() {
         screensAsleep = true
+        overlayWindow.catView.physics.gamepad = GamepadPose()
         configureRenderTimer(for: .paused)
     }
 
@@ -466,6 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let view = overlayWindow.catView
         let physics = view.physics
+        let skin = CatSettings.shared.activeSkin
+        let wasHoldingGamepad = physics.holdsGamepad
+        updateGamepad(physics: physics, dt: dt, classic: skin.builtIn && skin.id == "builtin:0")
         let input = InputEngine.shared
         let windowFrame = overlayWindow.frame
         let physicsFrame = overlayWindow.physicsFrameInScreen
@@ -500,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || physics.scruffDizzyIntensity.value > 0.02 || physics.mousePressMiddle.value > 0.02
             || wasYawning || physics.isYawning
             || (!isAsleep && (wasBlinking || physics.isBlinking || physics.musicIntensity > 0.01))
-        let isActive = now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty
+        let isActive = now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty || physics.gamepad.keys != 0
             || mouseStartedMoving || mouseNearPet
             || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing || hasMotion
@@ -513,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             configureRenderTimer(for: desiredCadence)
         }
-        if isActive || view.poseNeedsDisplay() {
+        if isActive || physics.holdsGamepad || wasHoldingGamepad || view.poseNeedsDisplay() {
             view.needsDisplay = true
         }
     }
@@ -720,6 +734,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quitItem)
 
         return menu
+    }
+
+    @objc private func gamepadConnectionChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if notification.name == .GCControllerDidDisconnect, let pad = notification.object as? GCController {
+                let id = self.gamepadID(pad)
+                self.postponedGamepads.remove(id)
+                if self.gamepadPromptID == id { self.dismissGamepadPrompt() }
+                if self.activeGamepad === pad { self.activeGamepad = nil }
+            }
+            self.wakeToActive()
+        }
+    }
+
+    private func gamepadID(_ pad: GCController) -> String {
+        [pad.productCategory, pad.vendorName ?? ""].map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }.joined(separator: "|")
+    }
+
+    private func gamepadInput(_ pad: GCController) -> GamepadInput {
+        var input = GamepadInput()
+        func read(_ buttons: [GCControllerButtonInput?], startingAt start: Int = 0) {
+            for (index, button) in buttons.enumerated() where button?.isPressed == true {
+                input.keys |= GamepadPose.bit(start + index)
+            }
+        }
+        if let extended = pad.extendedGamepad {
+            // Game Controller's ABXY positions are south, east, west, north.
+            read([extended.buttonA,extended.buttonB,extended.buttonX,extended.buttonY,
+                  extended.leftShoulder,extended.rightShoulder,nil,nil,
+                  extended.leftThumbstickButton,extended.rightThumbstickButton,
+                  extended.buttonOptions,extended.buttonMenu,
+                  extended.dpad.up,extended.dpad.down,extended.dpad.left,extended.dpad.right])
+            if #available(macOS 12.0,*), pad.physicalInputProfile.buttons[GCInputButtonShare]?.isPressed == true {
+                input.keys |= GamepadPose.bit(10)
+            }
+            input.lt = CGFloat(extended.leftTrigger.value)
+            input.rt = CGFloat(extended.rightTrigger.value)
+            let l = extended.leftThumbstick, r = extended.rightThumbstick
+            let leftLength = hypot(l.xAxis.value, l.yAxis.value)
+            let rightLength = hypot(r.xAxis.value, r.yAxis.value)
+            let stick = leftLength >= rightLength ? l : r
+            input.x = CGFloat(stick.xAxis.value)
+            input.y = -CGFloat(stick.yAxis.value)
+        } else if let micro = pad.microGamepad {
+            read([micro.buttonA,nil,micro.buttonX,nil,nil,nil,nil,nil,nil,nil,nil,micro.buttonMenu,
+                  micro.dpad.up,micro.dpad.down,micro.dpad.left,micro.dpad.right])
+        }
+        return input
+    }
+
+    private func updateGamepad(physics: CatPhysics, dt: CGFloat, classic: Bool) {
+        let settings = CatSettings.shared
+        let controllers = settings.gamepadMode == 4 ? [] : GCController.controllers().filter {
+            $0.extendedGamepad != nil || $0.microGamepad != nil
+        }
+        let pad = activeGamepad.flatMap { candidate in controllers.first { $0 === candidate } } ?? controllers.first
+        if activeGamepad !== pad {
+            activeGamepad = pad
+            physics.gamepad = GamepadPose()
+        }
+        guard let pad else {
+            dismissGamepadPrompt()
+            physics.gamepad.update(GamepadInput(), layout: 0, dt: dt)
+            return
+        }
+        let id = gamepadID(pad)
+        let layout = settings.gamepadMode == 0
+            ? settings.gamepadLayouts[id] ?? (id == "|" ? settings.gamepadDefault : 0)
+            : settings.gamepadMode
+        if layout == 0 && !postponedGamepads.contains(id) {
+            let sony = ["sony","playstation","dualshock","dualsense"].contains { id.contains($0) }
+            let nintendo = ["nintendo","switch","joy-con"].contains { id.contains($0) }
+            showGamepadPrompt(id: id, recommendation: sony ? 2 : nintendo ? 3 : 1)
+        } else if layout != 0 {
+            dismissGamepadPrompt()
+        }
+        physics.gamepad.update(gamepadInput(pad), layout: classic ? layout : 0, dt: dt)
+    }
+
+    private func showGamepadPrompt(id: String, recommendation: Int) {
+        guard gamepadPrompt == nil else { return }
+        let window = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 450,height: 132),
+                             styleMask: [.titled,.closable],backing: .buffered,defer: false)
+        window.title = L("首次连接手柄 · 请选择键位分布", "Gamepad Connected · Choose Button Layout", "Геймпад подключён · Выберите раскладку")
+        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = .white
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: NSRect(x: 0,y: 0,width: 450,height: 132))
+        let hint = NSTextField(labelWithString: L("按键气泡按所选键位显示。", "Button badges use your chosen layout.", "Подсказки кнопок следуют выбранной раскладке."))
+        hint.frame = NSRect(x: 20,y: 99,width: 410,height: 18)
+        content.addSubview(hint)
+        let picker = NSPopUpButton(frame: NSRect(x: 18,y: 60,width: 414,height: 28))
+        picker.addItems(withTitles: [
+            L("Xbox · 下 A 右 B · 错位摇杆", "Xbox · Bottom A, right B · Offset sticks", "Xbox · A снизу, B справа · Асимметричные стики"),
+            L("PlayStation · ✕ ○ □ △ · 对称摇杆", "PlayStation · ✕ ○ □ △ · Symmetric sticks", "PlayStation · ✕ ○ □ △ · Симметричные стики"),
+            L("Nintendo Switch · 下 B 右 A · 错位摇杆", "Nintendo Switch · Bottom B, right A · Offset sticks", "Nintendo Switch · B снизу, A справа · Асимметричные стики")
+        ])
+        picker.selectItem(at: recommendation - 1)
+        content.addSubview(picker)
+        let confirm = NSButton(title: L("确认", "Confirm", "Выбрать"),target:self,action:#selector(confirmGamepadPrompt))
+        confirm.frame = NSRect(x: 345,y: 15,width: 88,height: 30)
+        confirm.keyEquivalent = "\r"
+        content.addSubview(confirm)
+        let later = NSButton(title: L("稍后", "Later", "Позже"),target:self,action:#selector(postponeGamepadPrompt))
+        later.frame = NSRect(x: 250,y: 15,width: 88,height: 30)
+        later.keyEquivalent = "\u{1b}"
+        content.addSubview(later)
+        window.contentView = content
+        gamepadPrompt = window
+        gamepadPicker = picker
+        gamepadPromptID = id
+        releaseOnClose(window) { [weak self, weak window] in
+            guard let self, self.gamepadPrompt === window else { return }
+            self.postponedGamepads.insert(id)
+            self.gamepadPrompt = nil
+            self.gamepadPicker = nil
+            self.gamepadPromptID = nil
+        }
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func dismissGamepadPrompt() {
+        let window = gamepadPrompt
+        gamepadPrompt = nil
+        gamepadPicker = nil
+        gamepadPromptID = nil
+        window?.close()
+    }
+
+    @objc private func confirmGamepadPrompt() {
+        if let id = gamepadPromptID, let picker = gamepadPicker {
+            CatSettings.shared.confirmGamepad(id, layout: picker.indexOfSelectedItem + 1)
+        }
+        dismissGamepadPrompt()
+        wakeToActive()
+    }
+
+    @objc private func postponeGamepadPrompt() {
+        if let id = gamepadPromptID { postponedGamepads.insert(id) }
+        dismissGamepadPrompt()
     }
 
     @objc private func openSettingsWindow() {
@@ -1551,21 +1709,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showChangelog() {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
-        func tr(_ zh: String, _ en: String, _ ru: String) -> String { L(zh, en, ru) }
-        let title = tr("✨ KuroCat v\(currentAppVersion) 更新日志", "✨ What's New in KuroCat v\(currentAppVersion)", "✨ Что нового в KuroCat v\(currentAppVersion)")
-        let message = tr("欢迎使用 KuroCat v\(currentAppVersion)！本次核心升级：\n\n• 12 部位「一叠透明纸」像素图层引擎：支持工坊全可见区直绘、裁剪蒙版、透明锁、混合模式与选区变换。\n• 真 3D 球面头部 + 四肢/尾巴弯曲贴图：带缓存，转头、呼吸与趴睡自然跟动；支持独立眼球贴图与鼻/嘴直绘。\n• 爪尖与坐姿后爪直绘：自定义皮肤不再被默认色块覆盖，工坊、官网与三端桌宠效果完全同步。\n• 皮肤工坊大画板 + 悬浮透明预览：全屏绘画空间、自由拖动/缩放小猫预览与 .kurocat v2 导入导出。", "Welcome to KuroCat v\(currentAppVersion)! What's new:\n\n• 12-Part Transparent Pixel Layer Engine: full-area painting, clipping masks, alpha lock, blend modes & selections in Skin Workshop.\n• True 3D Spherical Head + Curved Limb/Tail Warps: cached 3D head turns and Bezier strips, plus direct custom irises, nose & mouth.\n• Unoccluded Paws: hand-painted paw tips & sitting hind paws render directly without default color cuffs/pads covering them.\n• Full-Bleed Workshop & Floating Pet: enlarged painting studio, draggable/resizable transparent preview & .kurocat v2 support.", "Добро пожаловать в KuroCat v\(currentAppVersion)! Что нового:\n\n• Движок пиксельных слоёв на 12 частей («стопка прозрачных листов»): рисование по всей видимой области, обтравочные маски, блокировка прозрачности, режимы наложения и трансформация выделения в мастерской скинов.\n• Настоящая 3D-голова на сфере + изгибающиеся текстуры лап и хвоста: с кешем, поворот головы, дыхание и сон выглядят естественно; можно рисовать свои глаза, нос и рот.\n• Лапки без перекрытий: нарисованные кончики лап и задние лапки сидящего кота больше не закрываются стандартными цветными пятнами.\n• Большой холст в мастерской и плавающий кот: просторная мастерская, прозрачное превью кота можно двигать и масштабировать, поддержка .kurocat v2.")
+        let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
+        let message = L(
+            "• 手柄模式：经典小黑猫用长尾绕三圈悬住面朝自己的手柄，单键抬同侧爪，双键抬双爪，按键实时显示气泡。首次连接可选 Xbox、PlayStation 或 Nintendo Switch，之后可在设置切换。\n\n• 常驻狩猎：可保持捕猎大圆眼，暂停自动睡眠和快速晃鼠触发的眩晕。\n\n• 三语和键帽：支持简体中文、English、Русский。键盘气泡按当前系统键盘布局显示。\n\n• 安全与兼容：更新安装前对照 GitHub Release 校验 SHA-256，macOS 另验签名。修复多屏全屏检测、Windows/Linux 听歌时约 30 FPS 的动画调度及 Linux Wayland 光标跟随。",
+            "• Gamepad mode: Classic Black Cat holds a controller facing it with three tail coils. One button lifts the matching paw, two lift both, and badges show presses live. Choose Xbox, PlayStation, or Nintendo Switch on first connection or in Settings.\n\n• Always Hunt keeps the wide hunting eyes and pauses automatic sleep and dizziness from rapid mouse movement.\n\n• Chinese, English, and Russian interfaces. Keyboard badges follow the current system keyboard layout.\n\n• Safer updates verify GitHub Release SHA-256 before installation, plus the app signature on macOS. This release also fixes multi-monitor fullscreen detection, ~30 FPS music animation on Windows/Linux, and Wayland pointer tracking on Linux.",
+            "• Геймпад: чёрный кот удерживает повёрнутый к нему контроллер тремя витками хвоста. Одна кнопка поднимает соответствующую лапку, две — обе. Нажатия видны в подсказках. Раскладку Xbox, PlayStation или Nintendo Switch можно выбрать при подключении и изменить в настройках.\n\n• Постоянная охота: кот сохраняет большие охотничьи глаза. Автоматический сон и головокружение от резких движений мыши приостанавливаются.\n\n• Интерфейс на китайском, английском и русском. Подсказки клавиш следуют текущей системной раскладке.\n\n• Перед установкой обновления сверяется SHA-256 из GitHub Release, а на macOS также проверяется подпись приложения. Исправлены полноэкранный режим на нескольких мониторах, анимация под музыку (~30 FPS на Windows и Linux) и отслеживание указателя в Wayland на Linux."
+        )
         presentNonModalUpdatePrompt(
             title: title,
             message: message,
-            primaryTitle: tr("打开皮肤工坊", "Open Skin Workshop", "Открыть мастерскую скинов"),
-            cancelTitle: tr("知道了", "Got It", "Понятно"),
-            onPrimary: { [weak self] in
-                CatSettings.shared.lastSeenChangelogVersion = self?.currentAppVersion ?? "1.6.0"
-                self?.openSkinWorkshop()
-            },
-            onCancel: { [weak self] in
-                CatSettings.shared.lastSeenChangelogVersion = self?.currentAppVersion ?? "1.6.0"
-            }
+            primaryTitle: L("打开设置", "Open Settings", "Открыть настройки"),
+            cancelTitle: L("知道了", "Got It", "Понятно"),
+            onPrimary: { [weak self] in self?.openSettingsWindow() },
+            onCancel: {}
         )
     }
 

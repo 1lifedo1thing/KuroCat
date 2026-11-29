@@ -280,6 +280,11 @@ public:
         float bdy = (p.y - 196.0f) / 56.0f;
         if (bdx * bdx + bdy * bdy <= 1.0f) return CatHitZone::Body;
 
+        if (isClassicBlack(skin) && physics.holdsGamepad()) {
+            float y = p.y - physics.gamepad.boardY(physics.time);
+            return std::fabs(p.x - cx) <= kurorig::GamepadHitHalfWidth &&
+                y >= kurorig::GamepadHitTop && y <= kurorig::GamepadHitBottom ? CatHitZone::Body : CatHitZone::None;
+        }
         if (p.x >= 58.0f && p.x <= 294.0f && p.y >= 232.0f && p.y <= 296.0f) return CatHitZone::Body;
         return CatHitZone::None;
     }
@@ -415,17 +420,18 @@ public:
         };
 
         // 1. Mini White Mouse OR Graphics Tablet (when drawing tablet/stylus is connected!)
-        if (physics.isTabletActive) {
-            drawTablet(g, physics, settings.keyboardTheme, settings.eyeTheme);
-            if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
-                drawParkedStylus(g, settings.keyboardTheme, settings.eyeTheme);
+        const bool holdingGamepad = isClassicBlack(skin) && physics.holdsGamepad();
+        if (!holdingGamepad) {
+            if (physics.isTabletActive) {
+                drawTablet(g, physics, settings.keyboardTheme, settings.eyeTheme);
+                if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
+                    drawParkedStylus(g, settings.keyboardTheme, settings.eyeTheme);
+                }
+            } else {
+                drawMouse(g, physics, kbSkin);
             }
-        } else {
-            drawMouse(g, physics, kbSkin);
+            drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
         }
-
-        // 2. Mini 65% Mechanical Keyboard (facing cat) + Backlit Glow
-        drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
 
         GraphicsState fallState = g.Save();
         if (dizzy > 0.01f) {
@@ -435,7 +441,7 @@ public:
         }
 
         if (isDazed(skin)) drawDazedSword(g, seatX, seatY, physics);
-        bool tailInFront = (physics.tailTyping.value > 0.05f) || (lieS >= 0.45f);
+        bool tailInFront = !holdingGamepad && (physics.tailTyping.value > 0.05f || lieS >= 0.45f);
         float tailSplitT = -1.0f;
         if (skin.hasPartTexture("tail") && tailInFront) {
             TailCurve tc = tailCurve(seatX, seatY, physics, skin);
@@ -448,16 +454,23 @@ public:
         // Pass 1: unified sticker-style outer white outline for ALL cat skins (optional)
         if (whiteOutlineEnabled()) {
             // Outline connected parts first; fills cover internal tail-root and shoulder seams.
-            drawTail(g, seatX, seatY, physics, skin, true);
+            if (holdingGamepad) drawGamepadTail(g, seatX, seatY, physics, skin, false, true);
+            else drawTail(g, seatX, seatY, physics, skin, true);
             drawEarsLayer(g, headCenter, physics, skin, true);
             drawUnifiedSilhouette(g, seatX, seatY, headCenter, breath, physics, skin, true);
-            if (physics.hindFootActive.value > 0.03f) {
-                drawHindFoot(g, seatX, seatY, physics, skin, true);
+            if (holdingGamepad) {
+                drawFrontPaws(g, seatX, seatY, breath, physics, skin, true);
+            } else {
+                if (physics.hindFootActive.value > 0.03f) {
+                    drawHindFoot(g, seatX, seatY, physics, skin, true);
+                }
+                drawFrontPaws(g, seatX, seatY, breath, physics, skin, true);
             }
-            drawFrontPaws(g, seatX, seatY, breath, physics, skin, true);
         }
         // 3. Tail (behind body unless 4-key tail typing or curled up asleep, or root-tucked split)
-        if (!tailInFront || tailSplitT > 0.0f) {
+        if (holdingGamepad) {
+            drawGamepadTail(g, seatX, seatY, physics, skin, false);
+        } else if (!tailInFront || tailSplitT > 0.0f) {
             float bEnd = !tailInFront ? 1.0f : tailSplitT;
             drawTail(g, seatX, seatY, physics, skin, false, 0.0f, bEnd);
             if (!tailInFront && !skin.decorations.empty()) {
@@ -472,16 +485,20 @@ public:
         drawUnifiedSilhouette(g, seatX, seatY, headCenter, breath, physics, skin);
 
         // 6. Hind Foot (3rd simultaneous key easter egg!)
-        if (physics.hindFootActive.value > 0.03f) {
-            drawHindFoot(g, seatX, seatY, physics, skin);
-        }
+        if (holdingGamepad) {
+            drawFrontPaws(g, seatX, seatY, breath, physics, skin);
+            drawGamepad(g, seatX, physics, whiteOutlineEnabled());
+            drawGamepadTail(g, seatX, seatY, physics, skin, true);
+        } else {
+            if (physics.hindFootActive.value > 0.03f) {
+                drawHindFoot(g, seatX, seatY, physics, skin);
+            }
 
-        // 7. Front Paws (Idle Sitting & Dynamic Reaching)
-        drawFrontPaws(g, seatX, seatY, breath, physics, skin);
+            drawFrontPaws(g, seatX, seatY, breath, physics, skin);
 
-        // 7b. Held Stylus gripped cleanly in the cat's paw when drawing on the graphics tablet!
-        if (physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25f && dizzy <= 0.35f && lie <= 0.45f) {
-            drawHeldStylus(g, physics, settings.keyboardTheme, settings.eyeTheme);
+            if (physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25f && dizzy <= 0.35f && lie <= 0.45f) {
+                drawHeldStylus(g, physics, settings.keyboardTheme, settings.eyeTheme);
+            }
         }
 
         // 7c. Neck stickers (collar/scarf/bowtie) over chest & arm roots, cleanly behind head features
@@ -542,7 +559,8 @@ public:
         }
 
         // 9. Floating Keycap Badges (keyboard + mouse clicks)
-        if (!physics.floatingKeycaps.empty() && !seatedOnlyPass()) {
+        if (holdingGamepad && settings.showKeyBadges) drawGamepadBadges(g, seatX, physics, settings.flipHorizontal);
+        if (!holdingGamepad && !physics.floatingKeycaps.empty() && !seatedOnlyPass()) {
             drawFloatingKeycaps(g, physics, settings.flipHorizontal);
         }
 
@@ -554,6 +572,129 @@ public:
         if (settings.isEditMode) {
             drawEditOverlay(g, settings.scale, settings.rotationDeg, settings.flipHorizontal);
         }
+    }
+
+    static void drawGamepad(Gdiplus::Graphics& g, float seatX, const CatPhysics& physics, bool outline) {
+        using namespace Gdiplus;
+        const auto& pad = physics.gamepad;
+        const auto state = g.Save();
+        g.TranslateTransform(seatX,pad.boardY(physics.time));
+        g.RotateTransform(pad.angle(physics.time)*RadToDeg);
+        g.ScaleTransform(pad.scale(),pad.scale());
+        Pen white(Color::White,3.2f);
+        white.SetLineJoin(LineJoinRound);
+        for (const auto& shape : kurorig::GamepadShapes) {
+            if (!(shape.layouts & (1u << (pad.layout-1)))) continue;
+            GraphicsPath path;
+            const float* first = shape.path[0].points;
+            if (shape.size == 1) path.AddEllipse(first[0],first[1],first[2],first[3]);
+            else {
+                const float* prev = first;
+                for (int i=1;i<shape.size;++i) {
+                    const auto& node = shape.path[i];
+                    const auto* p = node.points;
+                    if (node.size == 2) path.AddLine(prev[0],prev[1],p[0],p[1]);
+                    else path.AddBezier(prev[0],prev[1],p[0],p[1],p[2],p[3],p[4],p[5]);
+                    prev = p+node.size-2;
+                }
+                path.CloseFigure();
+            }
+            if (outline && shape.outline) g.DrawPath(&white,&path);
+            SolidBrush fill(Color(0xFF000000u | shape.color));
+            g.FillPath(&fill,&path);
+        }
+        g.Restore(state);
+    }
+
+    static void drawGamepadBadges(Gdiplus::Graphics& g,float seatX,const CatPhysics& ph,bool flipped) {
+        using namespace Gdiplus;
+        const kuropad::Board board(ph.gamepad,ph.time,seatX);
+        const auto& pad = ph.gamepad;
+        FontFamily family(L"Segoe UI");
+        Font font(&family,10,FontStyleBold,UnitPixel);
+        StringFormat format;
+        format.SetAlignment(StringAlignmentCenter);
+        format.SetLineAlignment(StringAlignmentCenter);
+        for (bool left : {true,false}) {
+            const auto keys = pad.newest(left);
+            for (int i=0;i<2 && keys[i]>=0;++i) {
+                const int k = keys[i];
+                const auto label = kuropad::Labels[pad.layout-1][k];
+                const auto p = board.map((left ? -1 : 1)*(kurorig::GamepadBadgeX+i*31),kurorig::GamepadBadgeY-i*9);
+                const auto alpha = static_cast<unsigned>(pad.badges[k]*255);
+                const float w = std::max(21.0f,9.0f+static_cast<float>(std::wcslen(label))*6);
+                const auto state = g.Save();
+                g.TranslateTransform(p.x,p.y+6*(1-pad.badges[k]));
+                const float pop = 0.82f+0.18f*pad.badges[k];
+                g.ScaleTransform(flipped ? -pop : pop,pop);
+                GraphicsPath base, face;
+                addRoundedRect(base,-w/2,-7,w,18,5);
+                addRoundedRect(face,-w/2,-9,w,18,5);
+                SolidBrush edge(Color((alpha<<24)|0xB5BBCA));
+                SolidBrush paper(Color((alpha<<24)|0xFFFEF8));
+                SolidBrush ink(Color((alpha<<24)|(k<4 ? kuropad::BadgeColors[pad.layout-1][k] : 0x292A35)));
+                g.FillPath(&edge,&base);
+                g.FillPath(&paper,&face);
+                g.DrawString(label,-1,&font,RectF(-w/2,-9,w,18),&format,&ink);
+                g.Restore(state);
+            }
+        }
+    }
+
+    static void drawGamepadTail(Gdiplus::Graphics& g, float seatX, float seatY, const CatPhysics& physics,
+                                const SkinSpec& skin, bool front, bool outline = false) {
+        using P = kuropad::Point;
+        const kuropad::Board board(physics.gamepad,physics.time,seatX);
+        const float width = kurorig::GamepadTailWidth;
+        const auto fur = skin.palette.tail;
+        auto coil = [&](float a) {
+            const auto p = kuropad::coil(a);
+            return board.map(p.x,p.y);
+        };
+        using namespace Gdiplus;
+        const unsigned furColor = static_cast<unsigned>(fur.r*255) << 16
+                                  | static_cast<unsigned>(fur.g*255) << 8 | static_cast<unsigned>(fur.b*255);
+        auto pen = [](unsigned rgb, unsigned alpha, float w) {
+            return std::make_unique<Pen>(Color((alpha<<24)|rgb),w);
+        };
+        auto rounded = [](Pen& pen) {
+            pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound);
+        };
+        auto curve = [&](P a,P b,P c,P d,float w,unsigned rgb,unsigned alpha) {
+            auto ink = pen(rgb,alpha,w); rounded(*ink);
+            g.DrawBezier(ink.get(),a.x,a.y,b.x,b.y,c.x,c.y,d.x,d.y);
+        };
+        auto stroke = [&](const std::array<P,19>& points,float w,unsigned rgb,unsigned alpha,float offset) {
+            auto ink = pen(rgb,alpha,w); rounded(*ink);
+            std::array<PointF,19> native;
+            for (std::size_t i=0;i<native.size();++i) native[i]=PointF(points[i].x+offset,points[i].y);
+            g.DrawLines(ink.get(),native.data(),static_cast<INT>(native.size()));
+        };
+        if (!front) {
+            const P root{seatX+kurorig::GamepadTailRootX,seatY+kurorig::GamepadTailRootY};
+            const P bend{seatX+kurorig::GamepadTailBendX,
+                         board.center.y+kurorig::GamepadTailBendY+std::sin(physics.time*3)*1.2f};
+            const P first{seatX+kurorig::GamepadTailFirstX,seatY+kurorig::GamepadTailFirstY}, second{seatX+kurorig::GamepadTailSecondX,board.center.y+kurorig::GamepadTailSecondY};
+            const P third{bend.x+kurorig::GamepadTailReturnX,bend.y+kurorig::GamepadTailReturnY};
+            curve(root,first,second,bend,outline ? width+3.6f : width,outline ? 0xFFFFFFu : furColor,255);
+            curve(bend,third,board.map(kurorig::GamepadTailBridgeX,kurorig::GamepadTailBridgeY),coil(0),outline ? width+3.6f : width,outline ? 0xFFFFFFu : furColor,255);
+        }
+        for (int half = 0; half < 6; ++half) {
+            if (front && half % 2 != 0) continue;
+            std::array<P,19> points;
+            for (int i = 0; i < 19; ++i) points[i] = coil((half+i/18.0f)*3.14159265359f);
+            if (outline) stroke(points,width+3.6f,0xFFFFFF,255,0);
+            else {
+                if (front) stroke(points,width+2.5f,0x23232C,80,0);
+                stroke(points,width,furColor,255,0);
+                if (front) stroke(points,1.22f,0xB3A8BA,84,-1.5f);
+            }
+        }
+        if (front) {
+            curve(coil(6*3.14159265359f),board.map(kurorig::GamepadTailTipC1X,kurorig::GamepadTailTipC1Y),board.map(kurorig::GamepadTailTipC2X,kurorig::GamepadTailTipC2Y),board.map(kurorig::GamepadTailTipX,kurorig::GamepadTailTipY),7.2f,0x252833,72);
+            curve(coil(6*3.14159265359f),board.map(kurorig::GamepadTailTipC1X,kurorig::GamepadTailTipC1Y),board.map(kurorig::GamepadTailTipC2X,kurorig::GamepadTailTipC2Y),board.map(kurorig::GamepadTailTipX,kurorig::GamepadTailTipY),5.7f,furColor,255);
+        }
+
     }
 
     static void drawEditOverlay(Gdiplus::Graphics& g, float scale, float rotationDeg, bool flipHorizontal) {
@@ -3516,6 +3657,14 @@ private:
     static void drawFrontPaws(Gdiplus::Graphics& g, float seatX, float seatY, float breath, const CatPhysics& physics, const SkinSpec& skin, bool outlineOnly = false) {
         Pt lPos = physics.leftPaw.point();
         Pt rPos = physics.rightPaw.point();
+        const bool gamepad = isClassicBlack(skin) && physics.holdsGamepad();
+        if (gamepad) {
+            const kuropad::Board board(physics.gamepad,physics.time,seatX);
+            const auto left = kuropad::paw(board,physics.gamepad,true,physics.gamepad.leftLift,seatX,seatY);
+            const auto right = kuropad::paw(board,physics.gamepad,false,physics.gamepad.rightLift,seatX,seatY);
+            lPos = {left.x,left.y};
+            rPos = {right.x,right.y};
+        }
 
         float lDist = std::hypot(lPos.x - CatPhysics::LeftPawRest.x, lPos.y - CatPhysics::LeftPawRest.y);
         float rDist = std::hypot(rPos.x - CatPhysics::RightPawRest.x, rPos.y - CatPhysics::RightPawRest.y);
@@ -3553,7 +3702,7 @@ private:
         float idleBotY = std::max(std::max(leftIdleTop.y, rightIdleTop.y) + 14.0f, (seatY + 12.0f + (armLen - 1.0f) * 16.0f) + lieS * 12.0f);
         float elbowFlare = (armLen - 1.0f) * 18.0f;
 
-        if (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping) {
+        if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
             if (lieS < 0.78f) {
                 auto drawLeftIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, leftIdleTop, { seatX - idleBotX, idleBotY }, true, skin, outlineOnly);
@@ -3567,7 +3716,7 @@ private:
             drawLimb(g, leftShoulder, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
         }
 
-        if (rDist < 6.0f && !physics.rightPawTyping) {
+        if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
             if (lieS < 0.78f) {
                 auto drawRightIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, rightIdleTop, { seatX + idleBotX, idleBotY }, false, skin, outlineOnly);

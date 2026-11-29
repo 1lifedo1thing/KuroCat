@@ -108,7 +108,7 @@ private struct RenderedPose {
         let asleep = physics.sleepiness >= 0.95
         let usesDouniDesk = (skin.renderStyle == .douni || skin.renderStyle == .beagle)
         let keyboardVisible = usesDouniDesk ? (loaf < 0.99 && scruff < 0.99) : (scruff * 2.6 < 0.99)
-        marqueeBucket = (settings.showsKeyboardMarquee && keyboardVisible)
+        marqueeBucket = (settings.showsKeyboardMarquee && keyboardVisible && !physics.holdsGamepad)
             ? CatRenderer.marqueeBucket(phase: physics.marqueePhase, asleep: asleep)
             : -1
 
@@ -1898,7 +1898,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(makeBtn(tr("重置位置", "Reset", "Сбросить"), variant: .secondary, action: #selector(onTapResetPose), frame: NSRect(x: 386, y: r7 + 8, width: 78, height: 24)))
             }
         } else if activeTab == 1 {
-            addCard(rows: 11) { card, rh in
+            addCard(rows: 12) { card, rh in
                 card.addSubview(makeLabel(tr("拎起拖拽动画", "Scruff-Drag Lift Animation", "Анимация «за шкирку» при перетаскивании"), yPos: 3, width: 360))
                 let dragSw = makeSwitch(s.enableDragAnimation, action: #selector(onToggleDragAnim), yPos: 3)
                 card.addSubview(dragSw); dragAnimSwitch = dragSw
@@ -1911,7 +1911,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 addRowDivider(card, yPos: r1 + rh)
 
                 let r2 = 3 + rh * 2
-                card.addSubview(makeLabel(tr("显示按键气泡", "Show Keyboard Key Badges", "Показывать пузырьки клавиш"), yPos: r2, width: 360))
+                card.addSubview(makeLabel(tr("显示按键气泡", "Show Key Badges", "Показывать пузырьки клавиш"), yPos: r2, width: 360))
                 let badgesSw = makeSwitch(s.showKeyBadges, action: #selector(onToggleBadges), yPos: r2)
                 card.addSubview(badgesSw); badgesSwitch = badgesSw
                 addRowDivider(card, yPos: r2 + rh)
@@ -1985,6 +1985,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(makeLabel(tr("始终保持狩猎姿态", "Always Stay in Hunting Pose", "Всегда в охотничьей позе"), yPos: r10, width: 360))
                 let huntSw = makeSwitch(s.alwaysHunt, action: #selector(onToggleAlwaysHunt), yPos: r10)
                 card.addSubview(huntSw); alwaysHuntSwitch = huntSw
+                addRowDivider(card, yPos: r10 + rh)
+
+                let gamepadRow = r10 + rh
+                card.addSubview(makeLabel(tr("手柄模式", "Gamepad Layout", "Геймпад"), yPos: gamepadRow, width: 120))
+                let gamepad = NSPopUpButton(frame: NSRect(x: 144,y: gamepadRow+8,width: 320,height: 24))
+                gamepad.addItems(withTitles: [
+                    tr("自动询问", "Ask Automatically", "Спрашивать при подключении"), "Xbox", "PlayStation", "Nintendo Switch",
+                    tr("关闭手柄模式", "Off", "Выключено")
+                ])
+                gamepad.selectItem(at:s.gamepadMode)
+                gamepad.target = self
+                gamepad.action = #selector(onGamepadModeSelected(_:))
+                card.addSubview(gamepad)
             }
         } else {
             addCard(rows: 9) { card, rh in
@@ -2266,6 +2279,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func onToggleLegends() {
         CatSettings.shared.showKeyLegends = (legendsSwitch?.isOn == true)
+        onSettingsChanged?()
+    }
+
+    @objc private func onGamepadModeSelected(_ sender: NSPopUpButton) {
+        CatSettings.shared.gamepadMode = sender.indexOfSelectedItem
         onSettingsChanged?()
     }
 

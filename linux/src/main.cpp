@@ -24,6 +24,7 @@
 #include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
+#include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 
@@ -39,7 +40,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.6.1"
+#define KUROCAT_VERSION_STR "1.6.2"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -75,6 +76,10 @@ struct LinuxApp {
     CatSettings settings;
     InputEngine input;
     CatPhysics physics;
+    LinuxGamepadInput gamepadInput;
+    GtkWidget* gamepadPrompt = nullptr;
+    std::string gamepadID;
+    bool gamepadDeferred = false;
     SkinLibrary skins;
     KeyboardSkinLibrary kbLibrary;
     GtkWidget* dressingRoom = nullptr;   // 「换装间」 import window (nullptr when closed)
@@ -108,6 +113,7 @@ struct LinuxApp {
     GtkWidget* setMouseBadgesChk = nullptr;
     GtkWidget* setLegendsChk = nullptr;
     GtkWidget* setMarqueeChk = nullptr;
+    GtkWidget* setGamepadCombo = nullptr;
     GtkWidget* setLevelKeyboardChk = nullptr;
     GtkWidget* setTypingLimbCombo = nullptr;
     GtkWidget* setTabletCombo = nullptr;
@@ -432,7 +438,19 @@ static void updateInputShape(LinuxApp& app) {
             (int)(56 * s), (int)(230 * s), (int)(242 * s), (int)(72 * s)
         };
         cairo_region_union_rectangle(reg, &catBox);
-        cairo_region_union_rectangle(reg, &kbBox);
+        if (app.physics.holdsGamepad() && activeSkin(app).id == "builtin:0") {
+            float x = app.settings.flipHorizontal ? CatPhysics::CanvasWidth - kurorig::SeatX : kurorig::SeatX;
+            constexpr float padding = 10.0f; // breathing and body shift
+            cairo_rectangle_int_t gamepadBox = {
+                (int)((x - kurorig::GamepadHitHalfWidth - padding) * s),
+                (int)((kurorig::GamepadCenterY + kurorig::GamepadHitTop - padding) * s),
+                (int)((2 * (kurorig::GamepadHitHalfWidth + padding)) * s),
+                (int)((kurorig::GamepadHitBottom - kurorig::GamepadHitTop + 2 * padding) * s)
+            };
+            cairo_region_union_rectangle(reg, &gamepadBox);
+        } else {
+            cairo_region_union_rectangle(reg, &kbBox);
+        }
     }
     gtk_widget_input_shape_combine_region(app.window, reg);
     cairo_region_destroy(reg);
@@ -1818,6 +1836,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setMouseBadgesChk, app.settings.showMouseBadges);
     setChk(app.setLegendsChk, app.settings.showKeyLegends);
     setChk(app.setMarqueeChk, app.settings.keyboardMarquee);
+    if (app.setGamepadCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setGamepadCombo),app.settings.gamepad.mode);
     setChk(app.setLevelKeyboardChk, app.settings.levelKeyboard);
     setChk(app.setTopmostChk, app.settings.alwaysOnTop);
     setChk(app.setAutohideChk, app.settings.autoHideFullscreen);
@@ -1884,7 +1903,7 @@ static void showSettingsWindow() {
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_name(win, "kuro-settings-win");
     gtk_window_set_title(GTK_WINDOW(win), tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"));
-    int defW = 520, defH = 548;
+    int defW = 520, defH = 570;
     GdkRectangle wa = { 0, 0, 1280, 800 };
     if (GdkDisplay* dpy = gdk_display_get_default()) {
         GdkMonitor* mon = gdk_display_get_primary_monitor(dpy);
@@ -1892,7 +1911,7 @@ static void showSettingsWindow() {
         if (mon) {
             gdk_monitor_get_workarea(mon, &wa);
             defW = std::min(520, std::max(360, wa.width - 40));
-            defH = std::min(548, std::max(380, wa.height - 72));
+            defH = std::min(570, std::max(380, wa.height - 72));
         }
     }
     gtk_window_set_default_size(GTK_WINDOW(win), defW, defH);
@@ -1932,6 +1951,7 @@ static void showSettingsWindow() {
         g_app->setCoatCombo = g_app->setDeleteSkinBtn = g_app->setBatchDeleteSkinBtn = g_app->setSkinsDirLabel = g_app->setResetSkinsDirBtn = g_app->setEyeCombo = g_app->setKbCombo = g_app->setDeleteKbBtn = nullptr;
         g_app->setScaleSlider = g_app->setScaleLabel = g_app->setRotSlider = g_app->setRotLabel = nullptr;
         g_app->setFlipChk = g_app->setOutlineChk = g_app->setAngerChk = g_app->setPetChk = g_app->setAlwaysHuntChk = nullptr;
+        g_app->setGamepadCombo = nullptr;
         g_app->setBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setMarqueeChk = g_app->setLevelKeyboardChk = g_app->setTypingLimbCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
         g_app->setAutostartChk = g_app->setHighFpsChk = g_app->setObsCombo = g_app->setObsHideChk = g_app->setLangCombo = nullptr;
@@ -2248,7 +2268,7 @@ static void showSettingsWindow() {
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setAlwaysHuntChk, 1, r++, 2, 1);
 
-        app.setBadgesChk = gtk_check_button_new_with_label(tr("显示按键气泡", "Show Keyboard Key Badges", "Показывать пузырьки клавиш"));
+        app.setBadgesChk = gtk_check_button_new_with_label(tr("显示按键气泡", "Show Key Badges", "Показывать пузырьки клавиш"));
         g_signal_connect(app.setBadgesChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.showKeyBadges = gtk_toggle_button_get_active(b);
@@ -2323,6 +2343,22 @@ static void showSettingsWindow() {
             }
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setTabletCombo, 1, r++, 2, 1);
+
+        gtk_grid_attach(GTK_GRID(g),leftLabel(tr("手柄模式", "Gamepad Layout", "Раскладка геймпада")),0,r,1,1);
+        app.setGamepadCombo = gtk_combo_box_text_new();
+        gtk_widget_set_hexpand(app.setGamepadCombo,TRUE);
+        for (const auto* name : {tr("自动询问", "Ask Automatically", "Спрашивать при подключении"),"Xbox","PlayStation","Nintendo Switch",tr("关闭手柄模式", "Off", "Выключено")})
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setGamepadCombo),name);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(app.setGamepadCombo),app.settings.gamepad.mode);
+        g_signal_connect(app.setGamepadCombo,"changed",G_CALLBACK(+[](GtkComboBox* combo,gpointer) {
+            if (g_app->settingsUpdating) return;
+            const int mode = gtk_combo_box_get_active(combo);
+            if (mode < 0) return;
+            g_app->settings.gamepad.mode = mode;
+            g_app->gamepadDeferred = false;
+            g_app->settings.save();
+        }),nullptr);
+        gtk_grid_attach(GTK_GRID(g),app.setGamepadCombo,1,r++,2,1);
     }
 
     // Tab 3: System
@@ -2475,30 +2511,27 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "欢迎使用 KuroCat v1.6.0！本次核心升级：\n\n"
-        "• 12 部位「一叠透明纸」像素图层引擎：支持工坊全可见区直绘、裁剪蒙版、透明锁、混合模式与选区变换。\n"
-        "• 真 3D 球面头部 + 四肢/尾巴弯曲贴图：带缓存，转头、呼吸与趴睡自然跟动；支持独立眼球贴图与鼻/嘴直绘。\n"
-        "• 爪尖与坐姿后爪直绘：自定义皮肤不再被默认色块覆盖，工坊、官网与三端桌宠效果完全同步。\n"
-        "• 皮肤工坊大画板 + 悬浮透明预览：全屏绘画空间、自由拖动/缩放小猫预览与 .kurocat v2 导入导出。",
-        "Welcome to KuroCat v1.6.0! What's new:\n\n"
-        "• 12-Part Transparent Pixel Layer Engine: full-area painting, clipping masks, alpha lock, blend modes & selections in Skin Workshop.\n"
-        "• True 3D Spherical Head + Curved Limb/Tail Warps: cached 3D head turns and Bezier strips, plus direct custom irises, nose & mouth.\n"
-        "• Unoccluded Paws: hand-painted paw tips & sitting hind paws render directly without default color cuffs/pads covering them.\n"
-        "• Full-Bleed Workshop & Floating Pet: enlarged painting studio, draggable/resizable preview & .kurocat v2 support.",
-        "Добро пожаловать в KuroCat v1.6.0! Что нового:\n\n"
-        "• Движок пиксельных слоёв на 12 частей («стопка прозрачных листов»): рисование по всей видимой области, обтравочные маски, блокировка прозрачности, режимы наложения и трансформация выделения в мастерской скинов.\n"
-        "• Настоящая 3D-голова на сфере + изгибающиеся текстуры лап и хвоста: с кешем, поворот головы, дыхание и сон выглядят естественно; можно рисовать свои глаза, нос и рот.\n"
-        "• Лапки без перекрытий: нарисованные кончики лап и задние лапки сидящего кота больше не закрываются стандартными цветными пятнами.\n"
-        "• Большой холст в мастерской и плавающий кот: просторная мастерская, превью кота можно двигать и масштабировать, поддержка .kurocat v2."
+        "• 手柄模式：经典小黑猫用长尾绕三圈悬住面朝自己的手柄，单键抬同侧爪，双键抬双爪，按键实时显示气泡。首次连接可选 Xbox、PlayStation 或 Nintendo Switch，之后可在设置切换。\n\n"
+        "• 常驻狩猎：可保持捕猎大圆眼，暂停自动睡眠和快速晃鼠触发的眩晕。\n\n"
+        "• 三语和键帽：支持简体中文、English、Русский。键盘气泡按当前系统键盘布局显示。\n\n"
+        "• 安全与兼容：更新安装前对照 GitHub Release 校验 SHA-256，macOS 另验签名。修复多屏全屏检测、Windows/Linux 听歌时约 30 FPS 的动画调度及 Linux Wayland 光标跟随。",
+        "• Gamepad mode: Classic Black Cat holds a controller facing it with three tail coils. One button lifts the matching paw, two lift both, and badges show presses live. Choose Xbox, PlayStation, or Nintendo Switch on first connection or in Settings.\n\n"
+        "• Always Hunt keeps the wide hunting eyes and pauses automatic sleep and dizziness from rapid mouse movement.\n\n"
+        "• Chinese, English, and Russian interfaces. Keyboard badges follow the current system keyboard layout.\n\n"
+        "• Safer updates verify GitHub Release SHA-256 before installation, plus the app signature on macOS. This release also fixes multi-monitor fullscreen detection, ~30 FPS music animation on Windows/Linux, and Wayland pointer tracking on Linux.",
+        "• Геймпад: чёрный кот удерживает повёрнутый к нему контроллер тремя витками хвоста. Одна кнопка поднимает соответствующую лапку, две — обе. Нажатия видны в подсказках. Раскладку Xbox, PlayStation или Nintendo Switch можно выбрать при подключении и изменить в настройках.\n\n"
+        "• Постоянная охота: кот сохраняет большие охотничьи глаза. Автоматический сон и головокружение от резких движений мыши приостанавливаются.\n\n"
+        "• Интерфейс на китайском, английском и русском. Подсказки клавиш следуют текущей системной раскладке.\n\n"
+        "• Перед установкой обновления сверяется SHA-256 из GitHub Release, а на macOS также проверяется подпись приложения. Исправлены полноэкранный режим на нескольких мониторах, анимация под музыку (~30 FPS на Windows и Linux) и отслеживание указателя в Wayland на Linux."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
         "%s", heading.c_str());
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", body.c_str());
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开皮肤工坊", "Open Skin Workshop", "Открыть мастерскую скинов"), GTK_RESPONSE_ACCEPT);
+    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开设置", "Open Settings", "Открыть настройки"), GTK_RESPONSE_ACCEPT);
     gtk_dialog_add_button(GTK_DIALOG(dlg), tr("知道了", "Got It", "Понятно"), GTK_RESPONSE_CLOSE);
     g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint resp, gpointer) {
-        if (resp == GTK_RESPONSE_ACCEPT) openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
+        if (resp == GTK_RESPONSE_ACCEPT) showSettingsWindow();
         gtk_widget_destroy(GTK_WIDGET(d));
     }), nullptr);
     gtk_widget_show_all(dlg);
@@ -3128,6 +3161,78 @@ static void scheduleFrames(guint intervalMs) {
     g_timeout_add(intervalMs, onFrameTick, nullptr);
 }
 
+static void dismissGamepadPrompt(LinuxApp& app) {
+    if (!app.gamepadPrompt) return;
+    auto* prompt = app.gamepadPrompt;
+    app.gamepadPrompt = nullptr;
+    gtk_widget_destroy(prompt);
+}
+
+static void showGamepadPrompt(LinuxApp& app,int recommendation) {
+    if (app.gamepadPrompt) return;
+    const auto lang = app.settings.language;
+    auto tr = [lang](const char* zh,const char* en,const char* ru) {
+        return kuro_i18n::pick(lang,zh,en,ru);
+    };
+    auto* prompt = gtk_dialog_new_with_buttons(
+        tr("首次连接手柄 · 请选择键位分布", "Gamepad Connected · Choose Button Layout", "Геймпад подключён · Выберите раскладку"),
+        app.settingsWindow ? GTK_WINDOW(app.settingsWindow) : nullptr, GTK_DIALOG_DESTROY_WITH_PARENT,
+        tr("稍后", "Later", "Позже"),GTK_RESPONSE_CANCEL,tr("确认", "Confirm", "Выбрать"),GTK_RESPONSE_ACCEPT,nullptr);
+    app.gamepadPrompt = prompt;
+    gtk_window_set_position(GTK_WINDOW(prompt),GTK_WIN_POS_CENTER);
+    gtk_window_set_resizable(GTK_WINDOW(prompt),false);
+    gtk_window_set_default_size(GTK_WINDOW(prompt),450,-1);
+    auto* white = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(white,"dialog { background-color: #fff; color: #262730; }",-1,nullptr);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(prompt),GTK_STYLE_PROVIDER(white),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(white);
+    auto* box = gtk_dialog_get_content_area(GTK_DIALOG(prompt));
+    gtk_container_set_border_width(GTK_CONTAINER(box),16);
+    gtk_box_set_spacing(GTK_BOX(box),10);
+    auto* hint = gtk_label_new(tr("按键气泡按所选键位显示。", "Button badges use your chosen layout.", "Подсказки кнопок следуют выбранной раскладке."));
+    gtk_label_set_xalign(GTK_LABEL(hint),0);
+    gtk_box_pack_start(GTK_BOX(box),hint,false,false,0);
+    auto* picker = gtk_combo_box_text_new();
+    for (const auto* name : {
+        tr("Xbox · 下 A 右 B · 错位摇杆", "Xbox · Bottom A, right B · Offset sticks", "Xbox · A снизу, B справа · Асимметричные стики"),
+        tr("PlayStation · ✕ ○ □ △ · 对称摇杆", "PlayStation · ✕ ○ □ △ · Symmetric sticks", "PlayStation · ✕ ○ □ △ · Симметричные стики"),
+        tr("Nintendo Switch · 下 B 右 A · 错位摇杆", "Nintendo Switch · Bottom B, right A · Offset sticks", "Nintendo Switch · B снизу, A справа · Асимметричные стики")
+    }) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(picker),name);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(picker),recommendation-1);
+    gtk_box_pack_start(GTK_BOX(box),picker,false,false,0);
+    g_object_set_data(G_OBJECT(prompt),"layout-combo",picker);
+    gtk_dialog_set_default_response(GTK_DIALOG(prompt),GTK_RESPONSE_ACCEPT);
+    g_signal_connect(prompt,"response",G_CALLBACK(+[](GtkDialog* dialog,gint response,gpointer data) {
+        auto& state = *static_cast<LinuxApp*>(data);
+        if (response == GTK_RESPONSE_ACCEPT) {
+            auto* picker = GTK_COMBO_BOX(g_object_get_data(G_OBJECT(dialog),"layout-combo"));
+            state.settings.gamepad.confirm(state.gamepadID,gtk_combo_box_get_active(picker)+1);
+            state.settings.save();
+        } else state.gamepadDeferred = true;
+        dismissGamepadPrompt(state);
+    }), &app);
+    g_signal_connect(prompt,"destroy",G_CALLBACK(+[](GtkWidget* window,gpointer data) {
+        auto& state = *static_cast<LinuxApp*>(data);
+        if (state.gamepadPrompt == window) state.gamepadPrompt = nullptr;
+    }), &app);
+    gtk_widget_show_all(prompt);
+}
+
+static void updateGamepad(LinuxApp& app,double now,float dt,bool classic) {
+    const auto& device = app.gamepadInput.poll(now,app.settings.gamepad.mode != 4);
+    if (app.gamepadID != device.id) {
+        dismissGamepadPrompt(app);
+        app.gamepadID = device.id;
+        app.gamepadDeferred = false;
+        app.physics.gamepad = {};
+    }
+    const int layout = device.id.empty() ? 0 : app.settings.gamepad.choice(device);
+    if (device.id.empty() || layout) dismissGamepadPrompt(app);
+    else if (!app.gamepadDeferred) showGamepadPrompt(app,device.recommendation);
+    app.physics.gamepad.update(device.input,classic ? layout : 0,std::clamp(dt,0.0f,0.15f));
+}
+
 static gboolean onFrameTick(gpointer) {
     if (!g_app) return G_SOURCE_REMOVE;
     if (!g_app->isVisible) {
@@ -3270,10 +3375,14 @@ static gboolean onFrameTick(gpointer) {
     int substeps = std::max(1, std::min(4, (int)std::ceil(dt / 0.034f)));
     const SkinSpec& curSkin = activeSkin(*g_app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
+    const bool wasHoldingGamepad = g_app->physics.holdsGamepad();
+    updateGamepad(*g_app,now,dt,curSkin.builtIn && curSkin.id == "builtin:0");
     for (int i = 0; i < substeps; ++i) {
         g_app->physics.step(dt / (float)substeps, (float)winX, (float)winY, (float)winW,
                             g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn);
     }
+    const bool gamepadPoseChanged = wasHoldingGamepad != g_app->physics.holdsGamepad();
+    if (gamepadPoseChanged) updateInputShape(*g_app);
 
     // Idle dirty-check: skip gtk_widget_queue_draw when completely static to achieve 0fps idle redraw.
     struct RenderedPoseSnapshot {
@@ -3307,7 +3416,7 @@ static gboolean onFrameTick(gpointer) {
     const std::string& kbId = activeKeyboardSkin(*g_app).id;
     auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.001f; };
 
-    bool dirty = !s_lastDrawn.valid
+    bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || want < 50
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH

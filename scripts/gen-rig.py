@@ -37,28 +37,71 @@ def load():
     ]
 
 
+def gamepad_shapes(gamepad):
+    for shape in gamepad['shapes']:
+        path = shape['path']
+        yield shape, path
+        if shape.get('mirror'):
+            if len(path) == 1:
+                x, y, w, h = path[0]
+                yield shape, [[-x - w, y, w, h]]
+            else:
+                yield shape, [[-v if i % 2 == 0 else v for i, v in enumerate(node)] for node in path]
+
+
+def cpp_gamepad(gamepad):
+    max_nodes = max(len(s['path']) for s in gamepad['shapes'])
+    lines = [''] + [
+        f"constexpr float Gamepad{key[0].upper() + key[1:]} = {num(value)}f;"
+        for key, value in gamepad.items() if key != 'shapes'
+    ] + [
+        'struct GamepadNode { int size; float points[6]; };',
+        f'struct GamepadShape {{ unsigned color; bool outline; unsigned layouts; int size; GamepadNode path[{max_nodes}]; }};',
+        'constexpr GamepadShape GamepadShapes[] = {',
+    ]
+    for shape, path in gamepad_shapes(gamepad):
+        nodes = ', '.join(f"{{{len(node)}, {{{', '.join(num(v) + 'f' for v in node)}}}}}" for node in path)
+        outline = 'true' if shape.get('outline') else 'false'
+        lines.append(f"    {{0x{shape['color']}, {outline}, {shape.get('layout', 7)}, {len(path)}, {{{nodes}}}}},")
+    return lines + ['};']
+
+
+def swift_gamepad(gamepad):
+    lines = [''] + [
+        f"    static let gamepad{key[0].upper() + key[1:]}: CGFloat = {num(value)}"
+        for key, value in gamepad.items() if key != 'shapes'
+    ] + [
+        '    static let gamepadShapes: [(color: UInt32, outline: Bool, layouts: Int, path: [[CGFloat]])] = [',
+    ]
+    for shape, path in gamepad_shapes(gamepad):
+        nodes = ', '.join(f"[{', '.join(num(v) for v in node)}]" for node in path)
+        outline = 'true' if shape.get('outline') else 'false'
+        lines.append(f"        (0x{shape['color']}, {outline}, {shape.get('layout', 7)}, [{nodes}]),")
+    return lines + ['    ]']
+
+
 def num(v):
     s = repr(float(v))
     return s[:-2] + '.0' if s.endswith('.0') else s
 
 
-def cpp_block(consts):
+def cpp_block(consts, gamepad):
     lines = [f'// {BEGIN} {NOTE}']
     for k, v in consts:
         lines.append(f'constexpr float {k[0].upper() + k[1:]} = {num(v)}f;')
-    lines.append(f'// {END}')
+    lines += cpp_gamepad(gamepad) + [f'// {END}']
     return '\n'.join(lines)
 
 
-def swift_block(consts):
+def swift_block(consts, gamepad):
     lines = [f'// {BEGIN} {NOTE}', 'enum KuroRig {']
     for k, v in consts:
         lines.append(f'    static let {k}: CGFloat = {num(v)}')
-    lines += ['}', f'// {END}']
+    lines += swift_gamepad(gamepad) + ['}', f'// {END}']
     return '\n'.join(lines)
 
 
-def js_block(consts, indent='  '):
+def js_block(consts, _gamepad, indent='  '):
     body = ', '.join(f'{k}: {num(v)}' for k, v in consts)
     return '\n'.join([f'{indent}// {BEGIN} {NOTE}', f'{indent}const RIG = Object.freeze({{ {body} }});', f'{indent}// {END}'])
 
@@ -110,10 +153,11 @@ def main():
             raise SystemExit(f'{workshop}/renderer.js not found')
         workshop = None
     consts = load()
+    gamepad = json.loads((ROOT / 'shared/rig.json').read_text(encoding='utf-8'))['gamepad']
     stale = []
     for path, make, insert in targets(workshop):
         text = path.read_text(encoding='utf-8')
-        new = apply(text, make(consts), insert)
+        new = apply(text, make(consts, gamepad), insert)
         if new != text:
             stale.append(path)
             if not args.check:

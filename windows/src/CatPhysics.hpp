@@ -10,6 +10,7 @@
 #include "KeyMap.hpp"
 #include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
+#include "../../shared/Gamepad.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -51,6 +52,7 @@ inline std::wstring pickLang(int lang, const std::wstring& zh, const std::wstrin
 }
 
 struct CatSettings {
+    kuropad::Preferences gamepad;
     bool showKeyBadges = true;
     bool showMouseBadges = true;
     bool showKeyLegends = true;
@@ -101,6 +103,18 @@ struct CatSettings {
             if (RegQueryValueExW(hKey, name, nullptr, nullptr, (LPBYTE)&val, &sz) == ERROR_SUCCESS) return val;
             return defVal;
         };
+        gamepad.mode = std::clamp(static_cast<int>(readDword(L"GamepadMode",0)),0,4);
+        gamepad.fallback = std::clamp(static_cast<int>(readDword(L"GamepadDefault",0)),0,3);
+        DWORD layoutBytes = 0;
+        DWORD layoutType = 0;
+        if (RegQueryValueExA(hKey,"GamepadLayouts",nullptr,&layoutType,nullptr,&layoutBytes) == ERROR_SUCCESS &&
+            layoutType == REG_SZ && layoutBytes > 0 && layoutBytes <= 32768) {
+            std::string layouts(layoutBytes,'\0');
+            if (RegQueryValueExA(hKey,"GamepadLayouts",nullptr,&layoutType,
+                                 reinterpret_cast<LPBYTE>(layouts.data()),&layoutBytes) == ERROR_SUCCESS) {
+                gamepad.load(layouts.c_str());
+            }
+        }
         showKeyBadges    = readDword(L"ShowKeyBadges", 1) != 0;
         showMouseBadges  = readDword(L"ShowMouseBadges", 1) != 0;
         showKeyLegends   = readDword(L"ShowKeyLegends", 1) != 0;
@@ -198,6 +212,11 @@ struct CatSettings {
         auto writeDword = [&](const wchar_t* name, DWORD val) {
             RegSetValueExW(hKey, name, 0, REG_DWORD, (const BYTE*)&val, sizeof(val));
         };
+        writeDword(L"GamepadMode",gamepad.mode);
+        writeDword(L"GamepadDefault",gamepad.fallback);
+        const auto layouts = gamepad.serialized();
+        RegSetValueExA(hKey,"GamepadLayouts",0,REG_SZ,
+                       reinterpret_cast<const BYTE*>(layouts.c_str()),static_cast<DWORD>(layouts.size()+1));
         writeDword(L"ShowKeyBadges", showKeyBadges ? 1 : 0);
         writeDword(L"ShowMouseBadges", showMouseBadges ? 1 : 0);
         writeDword(L"ShowKeyLegends", showKeyLegends ? 1 : 0);
@@ -485,6 +504,14 @@ public:
     int totalPetSessions = 0;
     float sleepiness = 0.0f;
     bool isMusicPlaying = false;
+    kuropad::Pose gamepad;
+    double lastGamepadActivity = 0;
+    bool hadGamepad = false;
+    bool gamepadConnected() const { return gamepad.layout > 0; }
+    bool holdsGamepad() const {
+        return gamepadConnected() && scruffDrag.value <= 0.005f &&
+               lieIntensity.value <= 0.22f && sleepiness < 0.45f && dizzyIntensity.value <= 0.10f;
+    }
     float musicIntensity = 0.0f;
     float musicPhase = 0.0f;
     float yawnAmount = 0.0f;
@@ -780,7 +807,11 @@ public:
         }
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
-        double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
+        if (gamepadConnected() && (!hadGamepad || gamepad.keys || std::abs(gamepad.x)+std::abs(gamepad.y) > 0.04f)) {
+            lastGamepadActivity = now;
+        }
+        hadGamepad = gamepadConnected();
+        double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
         double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
@@ -1337,7 +1368,12 @@ public:
         float musicNod = std::fabs(std::sin(musicPhase)) * 0.14f * musicRhythm;
         float musicSway = std::sin(musicPhase * 0.5f) * 0.068f * musicRhythm;
 
-        if (sleepiness > 0.45f) {
+        if (holdsGamepad()) {
+            lookX = gamepad.x*0.34f;
+            lookY = 0.23f+gamepad.y*0.21f;
+            headYaw.target = lookX;
+            headPitch.target = lookY;
+        } else if (sleepiness > 0.45f) {
             headYaw.target = 0.0f;
             headPitch.target = 0.45f * sleepiness * (1.0f - 0.35f * classicSleepBlend);
         } else {

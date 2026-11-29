@@ -256,6 +256,12 @@ enum CatRenderer {
             return .body
         }
 
+        if physics.holdsGamepad {
+            let y = p.y - physics.gamepad.centerY(physics.time)
+            return abs(p.x - cx) <= KuroRig.gamepadHitHalfWidth &&
+                y >= KuroRig.gamepadHitTop && y <= KuroRig.gamepadHitBottom ? .body : .none
+        }
+
         // Mini keyboard & mouse area (allows dragging by grabbing keyboard too)
         let kbRect = CGRect(x: 58, y: 232, width: 236, height: 64)
         if kbRect.contains(p) {
@@ -266,7 +272,7 @@ enum CatRenderer {
     }
 
     static func canSplitLayers(physics: CatPhysics, skin: SkinSpec) -> Bool {
-        skin.renderStyle != .douni && skin.renderStyle != .beagle && physics.scruffDrag.value <= 0.005
+        skin.renderStyle != .douni && skin.renderStyle != .beagle && physics.scruffDrag.value <= 0.005 && !physics.holdsGamepad
     }
 
     /// Backdrop only (optional green screen + mouse/tablet + keyboard) for split-layer marquee caching.
@@ -453,18 +459,17 @@ enum CatRenderer {
             return
         }
 
-        // 1. Mini White Mouse OR Graphics Tablet (when drawing tablet/stylus is connected!)
-        if physics.isTabletActive {
-            drawTablet(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
-            if !physics.leftPawOnMouse || scruff > 0.25 || dizzy > 0.35 || lie > 0.45 {
-                drawParkedStylus(in: ctx, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
+        if !physics.holdsGamepad {
+            if physics.isTabletActive {
+                drawTablet(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
+                if !physics.leftPawOnMouse || scruff > 0.25 || dizzy > 0.35 || lie > 0.45 {
+                    drawParkedStylus(in: ctx, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
+                }
+            } else {
+                drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
             }
-        } else {
-            drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
+            drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
         }
-
-        // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
 
         drawStandardCatAndEffects(in: ctx, physics: physics, skin: skin,
                                   eyeTheme: settings.eyeTheme, keyboardTheme: settings.keyboardTheme,
@@ -487,6 +492,152 @@ enum CatRenderer {
         }
 
         ctx.restoreGState()
+    }
+
+    private static let gamepadArtwork = KuroRig.gamepadShapes.map { shape in
+        let path = CGMutablePath()
+        let start = shape.path[0]
+        if shape.path.count == 1 {
+            path.addEllipse(in: CGRect(x: start[0], y: start[1], width: start[2], height: start[3]))
+        } else {
+            path.move(to: CGPoint(x: start[0], y: start[1]))
+            for node in shape.path.dropFirst() {
+                if node.count == 2 {
+                    path.addLine(to: CGPoint(x: node[0], y: node[1]))
+                } else {
+                    path.addCurve(to: CGPoint(x: node[4], y: node[5]),
+                                  control1: CGPoint(x: node[0], y: node[1]),
+                                  control2: CGPoint(x: node[2], y: node[3]))
+                }
+            }
+            path.closeSubpath()
+        }
+        return (path: path, color: SkinColor.hex(Int(shape.color)).ns.cgColor, outline: shape.outline,
+                layouts: shape.layouts)
+    }
+
+    private static func drawGamepad(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics, outline: Bool) {
+        let pad = physics.gamepad
+        guard pad.layout > 0 else { return }
+        ctx.saveGState()
+        ctx.translateBy(x:seatX,y:pad.centerY(physics.time))
+        ctx.rotate(by:pad.angle(physics.time))
+        ctx.scaleBy(x:pad.scale,y:pad.scale)
+        let layout = 1 << (pad.layout-1)
+        for shape in gamepadArtwork where shape.layouts & layout != 0 {
+            if outline && shape.outline {
+                ctx.setStrokeColor(NSColor.white.cgColor)
+                ctx.setLineJoin(.round)
+                ctx.setLineWidth(3.2)
+                ctx.addPath(shape.path)
+                ctx.strokePath()
+            }
+            ctx.setFillColor(shape.color)
+            ctx.addPath(shape.path)
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawGamepadTail(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
+                                        physics: CatPhysics, skin: SkinSpec,
+                                        front: Bool, outlineOnly: Bool = false) {
+        let pad = physics.gamepad
+        let time = physics.time
+        let width = KuroRig.gamepadTailWidth
+        let fur = sc(skin.palette.tail,skin).cgColor
+        func map(_ x: CGFloat, _ y: CGFloat) -> CGPoint { pad.map(x,y,time:time,seatX:seatX) }
+        func coil(_ turn: CGFloat) -> CGPoint {
+            map(KuroRig.gamepadTailHalfSpan*(1-turn/(3 * .pi))+sin(turn)*KuroRig.gamepadTailRadiusX,
+                -cos(turn)*KuroRig.gamepadTailRadiusY)
+        }
+        func stroke(_ path: CGPath, _ width: CGFloat, _ color: CGColor) {
+            ctx.setStrokeColor(color)
+            ctx.setLineWidth(width)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        if !front {
+            let root = CGPoint(x:seatX+KuroRig.gamepadTailRootX,y:seatY+KuroRig.gamepadTailRootY)
+            let bend = CGPoint(x:seatX+KuroRig.gamepadTailBendX,
+                               y:pad.centerY(time)+KuroRig.gamepadTailBendY+sin(time*3)*1.2)
+            let tail = CGMutablePath()
+            tail.move(to:root)
+            tail.addCurve(to:bend,control1:CGPoint(x:seatX+KuroRig.gamepadTailFirstX,y:seatY+KuroRig.gamepadTailFirstY),
+                          control2:CGPoint(x:seatX+KuroRig.gamepadTailSecondX,y:pad.centerY(time)+KuroRig.gamepadTailSecondY))
+            tail.addCurve(to:coil(0),control1:CGPoint(x:bend.x+KuroRig.gamepadTailReturnX,y:bend.y+KuroRig.gamepadTailReturnY),control2:map(KuroRig.gamepadTailBridgeX,KuroRig.gamepadTailBridgeY))
+            stroke(tail,outlineOnly ? width+3.6 : width,outlineOnly ? NSColor.white.cgColor : fur)
+        }
+        for half in 0..<6 where outlineOnly || !front || half.isMultiple(of:2) {
+            let path = CGMutablePath()
+            path.move(to:coil(CGFloat(half) * .pi))
+            for i in 1...18 {
+                path.addLine(to:coil((CGFloat(half)+CGFloat(i)/18) * .pi))
+            }
+            if outlineOnly {
+                stroke(path,width+3.6,NSColor.white.cgColor)
+            } else if front {
+                stroke(path,width+2.5,CGColor(srgbRed:0.13,green:0.13,blue:0.17,alpha:0.32))
+                stroke(path,width,fur)
+                ctx.saveGState()
+                ctx.translateBy(x:-1.5,y:0)
+                stroke(path,1.22,CGColor(srgbRed:0.7,green:0.66,blue:0.73,alpha:0.33))
+                ctx.restoreGState()
+            } else {
+                stroke(path,width,fur)
+            }
+        }
+        if front {
+            let tip = CGMutablePath()
+            tip.move(to:coil(6 * .pi))
+            tip.addCurve(to:map(KuroRig.gamepadTailTipX,KuroRig.gamepadTailTipY),control1:map(KuroRig.gamepadTailTipC1X,KuroRig.gamepadTailTipC1Y),control2:map(KuroRig.gamepadTailTipC2X,KuroRig.gamepadTailTipC2Y))
+            stroke(tip,7.2,CGColor(srgbRed:0.15,green:0.16,blue:0.2,alpha:0.28))
+            stroke(tip,5.7,fur)
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawGamepadBadges(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics, flipped: Bool) {
+        let pad = physics.gamepad
+        guard CatSettings.shared.showKeyBadges, pad.layout > 0 else { return }
+        for left in [true,false] {
+            let sign: CGFloat = left ? -1 : 1
+            for (index,key) in pad.newest(onLeft:left).enumerated() {
+                let center = pad.map(sign*(KuroRig.gamepadBadgeX+CGFloat(index)*31),
+                                     KuroRig.gamepadBadgeY-CGFloat(index)*9,time:physics.time,seatX:seatX)
+                let label = GamepadPose.labels[pad.layout-1][key]
+                let cached = cachedKeycapLabel(label)
+                let w: CGFloat = max(21,cached.size.width+12)
+                let front = CGRect(x:-w/2,y:-9,width:w,height:18)
+                ctx.saveGState()
+                ctx.translateBy(x:center.x,y:center.y+6*(1-pad.badges[key]))
+                let pop = 0.82+0.18*pad.badges[key]
+                ctx.scaleBy(x:flipped ? -pop : pop,y:pop)
+                ctx.setAlpha(pad.badges[key])
+                ctx.setFillColor(SkinColor.hex(0xB5BBCA).ns.cgColor)
+                ctx.addPath(CGPath(roundedRect:front.offsetBy(dx:0,dy:2),cornerWidth:5,cornerHeight:5,transform:nil))
+                ctx.fillPath()
+                let path = CGPath(roundedRect:front,cornerWidth:5,cornerHeight:5,transform:nil)
+                ctx.setFillColor(SkinColor.hex(0xFFFEF8).ns.cgColor)
+                ctx.setStrokeColor(SkinColor.hex(0xB5BBCA).ns.cgColor)
+                ctx.setLineWidth(0.75)
+                ctx.addPath(path)
+                ctx.drawPath(using:.fillStroke)
+                let attributed = NSMutableAttributedString(attributedString:cached.attr)
+                if key < 4 {
+                    attributed.addAttribute(.foregroundColor, value: SkinColor.hex(GamepadPose.badgeColors[pad.layout-1][key]).ns,
+                                            range: NSRange(location:0,length:attributed.length))
+                }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext:ctx,flipped:true)
+                attributed.draw(at:CGPoint(x:-cached.size.width*0.5,y:-cached.size.height*0.5))
+                NSGraphicsContext.restoreGraphicsState()
+                ctx.restoreGState()
+            }
+        }
     }
 
     private static func drawStandardCatAndEffects(in ctx: CGContext, physics: CatPhysics,
@@ -513,7 +664,8 @@ enum CatRenderer {
         let sharedSleepHead = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(skin.id)
             ? (standardBuild.headLift - build(skin).headLift) * lieS : 0
         let localHeadCenter = CGPoint(x: baseHead.x - lieS * 4.0, y: baseHead.y + lieS * 60.0 + sharedSleepHead)
-        let tailInFront = (physics.tailTyping.value > 0.05) || (lieS >= 0.45)
+        let holdingGamepad = physics.holdsGamepad
+        let tailInFront = !holdingGamepad && (physics.tailTyping.value > 0.05 || lieS >= 0.45)
 
         ctx.saveGState()
         if dizzy > 0.01 {
@@ -526,7 +678,11 @@ enum CatRenderer {
         // Pass 1: optional unified sticker-style outer white outline for ALL cat skins
         if showWhiteOutline {
             // Outline connected parts before any fills so the tail root and reaching shoulders have no white seam.
-            drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, outlineOnly: true)
+            if holdingGamepad {
+                drawGamepadTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, front: false, outlineOnly: true)
+            } else {
+                drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, outlineOnly: true)
+            }
             drawEarsLayer(in: ctx, center: localHeadCenter, physics: physics, skin: skin, outlineOnly: true)
             drawUnifiedSilhouette(
                 in: ctx,
@@ -538,10 +694,14 @@ enum CatRenderer {
                 skin: skin,
                 outlineOnly: true
             )
-            if physics.hindFootActive.value > 0.03 {
-                drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, outlineOnly: true)
+            if !holdingGamepad {
+                if physics.hindFootActive.value > 0.03 {
+                    drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, outlineOnly: true)
+                }
+                drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin, outlineOnly: true)
+            } else {
+                drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin, outlineOnly: true)
             }
-            drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin, outlineOnly: true)
         }
 
         if skin.renderStyle == .dazed {
@@ -554,7 +714,9 @@ enum CatRenderer {
                                   seatX: seatX, bodyWidth: skin.shape.bodyWidth, lieIntensity: physics.lieIntensity.value)
             : 1.0
 
-        if !tailInFront {
+        if holdingGamepad {
+            drawGamepadTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, front: false)
+        } else if !tailInFront {
             drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, tStart: 0, tEnd: 1)
             if !skin.decorations.isEmpty {
                 drawDecorations(in: ctx, seatX: seatX, seatY: seatY, head: localHeadCenter, physics: physics, skin: skin, anchors: [.tailTip])
@@ -578,16 +740,18 @@ enum CatRenderer {
         )
 
         // 6. Hind Foot (3rd simultaneous key easter egg!)
-        if physics.hindFootActive.value > 0.03 {
-            drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin)
-        }
-
-        // 7. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / colour-point socks!)
-        drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin)
-
-        // 7b. Held Stylus gripped cleanly in the cat's paw when drawing on the graphics tablet!
-        if physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25 && dizzy <= 0.35 && lie <= 0.45 {
-            drawHeldStylus(in: ctx, physics: physics, theme: keyboardTheme, eyeTheme: eyeTheme)
+        if holdingGamepad {
+            drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin)
+            drawGamepad(in: ctx, seatX: seatX, physics: physics, outline: showWhiteOutline)
+            drawGamepadTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin, front: true)
+        } else {
+            if physics.hindFootActive.value > 0.03 {
+                drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin)
+            }
+            drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin)
+            if physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25 && dizzy <= 0.35 && lie <= 0.45 {
+                drawHeldStylus(in: ctx, physics: physics, theme: keyboardTheme, eyeTheme: eyeTheme)
+            }
         }
 
         // 7c. Neck stickers (collar/scarf/bowtie) over chest & arm roots, cleanly behind head features
@@ -653,7 +817,8 @@ enum CatRenderer {
         }
 
         // 8. Floating Mechanical Keycap Badges (keyboard + mouse clicks)
-        if !physics.floatingKeycaps.isEmpty && !seatedOnlyPass {
+        if holdingGamepad { drawGamepadBadges(in: ctx, seatX: seatX, physics: physics, flipped: flipped) }
+        if !holdingGamepad && !physics.floatingKeycaps.isEmpty && !seatedOnlyPass {
             drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
         }
 
@@ -4685,10 +4850,13 @@ enum CatRenderer {
     ) {
         // tabletNib is already spring-smoothed: use the same geometric contact for pen and paw,
         // avoiding a second spring lag that would let the barrel slip out of the fingers.
-        let holdingPen = physics.isTabletActive && physics.leftPawOnMouse
+        let gamepad = physics.holdsGamepad
+        let holdingPen = !gamepad && physics.isTabletActive && physics.leftPawOnMouse
             && physics.dizzyIntensity.value <= 0.35 && physics.lieIntensity.value <= 0.45
-        let lPos = holdingPen ? physics.stylusPawGrip : physics.leftPaw.point
-        let rPos = physics.rightPaw.point
+        let lPos = gamepad ? physics.gamepad.paw(onLeft:true,time:physics.time,seatX:seatX,seatY:seatY)
+                          : (holdingPen ? physics.stylusPawGrip : physics.leftPaw.point)
+        let rPos = gamepad ? physics.gamepad.paw(onLeft:false,time:physics.time,seatX:seatX,seatY:seatY)
+                          : physics.rightPaw.point
 
         let lDist = hypot(lPos.x - CatPhysics.leftPawRest.x, lPos.y - CatPhysics.leftPawRest.y)
         let rDist = hypot(rPos.x - CatPhysics.rightPawRest.x, rPos.y - CatPhysics.rightPawRest.y)
@@ -4728,7 +4896,7 @@ enum CatRenderer {
 
         let elbowFlare = (armLen - 1.0) * 18.0
         // Left arm
-        if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping {
+        if gamepad ? physics.gamepad.leftLift < 0.055 : (lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping) {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
@@ -4756,7 +4924,7 @@ enum CatRenderer {
         }
 
         // Right arm
-        if rDist < 6.0 && !physics.rightPawTyping {
+        if gamepad ? physics.gamepad.rightLift < 0.055 : (rDist < 6.0 && !physics.rightPawTyping) {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
