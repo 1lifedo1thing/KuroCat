@@ -2447,20 +2447,19 @@ private:
                 cairo_matrix_t cm;
                 cairo_get_matrix(cr, &cm);
                 double bakeScale = std::clamp(std::hypot(cm.xx, cm.xy), 1.0, 3.0);
-                // 1) Bake Body regions + marks in local Body space
+                // Bake once in neutral body coordinates. The pose transform belongs on the
+                // draw call, so cached markings follow the torso as it leans and squashes.
                 uint64_t bodyKey = detail::hashSkinPartKey(skin.id, 1, skin.marks.size() + skin.regions.size(), bakeScale);
                 cairo_surface_t* bodySurf = detail::BakedSurfaceCache::instance().find(bodyKey);
-                const int bw = (int)std::ceil(280.0 * bakeScale);
-                const int bh = (int)std::ceil(280.0 * bakeScale);
+                constexpr double halfBodyBakeSize = 140.0;
+                const int bodyPixels = (int)std::ceil(halfBodyBakeSize * 2.0 * bakeScale);
+                const double bodyBakeScale = bodyPixels / (halfBodyBakeSize * 2.0);
                 if (!bodySurf) {
-                    bodySurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bw, bh);
+                    bodySurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bodyPixels, bodyPixels);
                     cairo_t* bcr = cairo_create(bodySurf);
-                    cairo_scale(bcr, bakeScale, bakeScale);
-                    cairo_translate(bcr, 140.0, 140.0);
-                    auto localBodyMap = [&](const auto& p) -> Pt {
-                        Pt w = bodyMap(p);
-                        return { w.x - seatX, w.y - seatY };
-                    };
+                    cairo_scale(bcr, bodyBakeScale, bodyBakeScale);
+                    cairo_translate(bcr, halfBodyBakeSize, halfBodyBakeSize);
+                    auto localBodyMap = [](SkinPoint p) -> Pt { return { p.x, p.y }; };
                     for (const SkinRegion& r : skin.regions) {
                         if (r.space == SkinSpace::Body) drawRegion(bcr, r, localBodyMap);
                     }
@@ -2474,8 +2473,9 @@ private:
                 jawSide(cr, false, skin, headCenter, physics);
                 cairo_clip(cr);
                 cairo_translate(cr, seatX, seatY);
-                cairo_scale(cr, 1.0 / bakeScale, 1.0 / bakeScale);
-                cairo_set_source_surface(cr, bodySurf, -bw * 0.5, -bh * 0.5);
+                cairo_rotate(cr, bTilt);
+                cairo_scale(cr, bw * sx / bodyBakeScale, sy / bodyBakeScale);
+                cairo_set_source_surface(cr, bodySurf, -bodyPixels * 0.5, -bodyPixels * 0.5);
                 cairo_paint(cr);
                 cairo_restore(cr);
 
