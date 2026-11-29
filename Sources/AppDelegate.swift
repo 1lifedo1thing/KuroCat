@@ -262,9 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func wakeToActive(immediateRedraw: Bool = false) {
         guard isPetVisible, !screensAsleep else { return }
-        if !hiddenByFullscreen && renderCadence != .active {
-            configureRenderTimer(for: .active)
-        }
+        configureRenderTimer(for: hiddenByFullscreen ? .fullscreenHidden : .active)
         if immediateRedraw && !hiddenByFullscreen {
             overlayWindow?.catView.needsDisplay = true
         }
@@ -1075,42 +1073,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
-        let screens = NSScreen.screens
-        // CGWindowListCopyWindowInfo returns bounds in Quartz global coordinates (origin at the
-        // top-left of the primary display), while NSScreen.frame uses AppKit coordinates (origin
-        // at the bottom-left). Convert before matching a window to its screen.
-        let primaryHeight = (screens.first(where: { $0.frame.origin == .zero }) ?? screens.first)?.frame.height ?? 0
+        // Window and display bounds both use Quartz global coordinates.
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return false
+        }
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &displayIDs, &displayCount) == .success else {
+            return false
+        }
+        let displays = displayIDs.prefix(Int(displayCount)).map(CGDisplayBounds)
         let pid = front.processIdentifier
-        for w in list {
-            guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
-                  let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
-                  let boundsDict = w[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            let appKitRect = CGRect(x: rect.origin.x,
-                                    y: primaryHeight - rect.origin.y - rect.height,
-                                    width: rect.width,
-                                    height: rect.height)
-            // Only compare against the screen the window actually occupies (largest overlap).
-            // Comparing against every screen misdetected a large window on a bigger external
-            // display as "fullscreen" on the smaller built-in display, hiding the cat whenever
-            // focus moved to the external screen (issue #51).
-            var bestScreen: NSScreen?
-            var bestArea: CGFloat = 0
-            for screen in screens {
-                let inter = appKitRect.intersection(screen.frame)
-                guard !inter.isNull else { continue }
-                let area = inter.width * inter.height
-                if area > bestArea {
-                    bestArea = area
-                    bestScreen = screen
-                }
-            }
-            guard let screen = bestScreen else { continue }
-            if rect.width >= screen.frame.width - 2 && rect.height >= screen.frame.height - 2 {
-                return true
-            }
+        for window in list {
+            // Native fullscreen and browser video can use an elevated window layer.
+            guard let ownerPID = window[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
+                  let layer = window[kCGWindowLayer as String] as? Int, layer >= 0,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+            if coversFullscreenDisplay(rect, displays: displays) { return true }
         }
         return false
+    }
+
+    private static func coversFullscreenDisplay(_ window: CGRect, displays: [CGRect]) -> Bool {
+        var bestDisplay: CGRect?
+        var bestOverlap: CGFloat = 0
+        for display in displays {
+            let intersection = window.intersection(display)
+            guard !intersection.isEmpty else { continue }
+            let overlap = intersection.width * intersection.height
+            if overlap > bestOverlap {
+                bestOverlap = overlap
+                bestDisplay = display
+            }
+        }
+        guard let display = bestDisplay else { return false }
+        let tolerance: CGFloat = 2
+        return window.minX <= display.minX + tolerance && window.minY <= display.minY + tolerance
+            && window.maxX >= display.maxX - tolerance && window.maxY >= display.maxY - tolerance
     }
 
     @objc private func selectLanguage(_ sender: NSMenuItem) {

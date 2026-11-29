@@ -2765,6 +2765,7 @@ static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
 }
 
 static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
+    g_app->input.noteLocalPointerMotion(static_cast<float>(evt->x_root), static_cast<float>(evt->y_root));
     if (g_app->isRotating) {
         int wx = 0, wy = 0, ww = 0, wh = 0;
         gtk_window_get_position(GTK_WINDOW(g_app->window), &wx, &wy);
@@ -3190,7 +3191,8 @@ static gboolean onFrameTick(gpointer) {
     int winX = g_app->winX, winY = g_app->winY, winW = g_app->winW, winH = g_app->winH;
 
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
-    if (!g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
+    if (g_app->input.hasExactCursorPosition() &&
+        !g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
         Pt cur = g_app->input.lastCursorPos;
         if (cur.x >= winX && cur.x <= winX + winW && cur.y >= winY && cur.y <= winY + winH) {
             Pt rawCp = {
@@ -3222,6 +3224,9 @@ static gboolean onFrameTick(gpointer) {
             g_app->hasLastHover = false;
             g_app->physics.updateTailHover(nullptr);
         }
+    } else if (!g_app->input.hasExactCursorPosition()) {
+        g_app->physics.updateTailHover(nullptr);
+        g_app->hasLastHover = false;
     }
 
     // Physics clamps dt to 1/25s; sub-step slower idle frames so animations keep real-time speed.

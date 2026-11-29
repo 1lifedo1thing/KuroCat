@@ -43,7 +43,6 @@ public:
 
     int totalKeystrokesToday = 0;
     bool isRawInputRegistered = false;
-    HHOOK kbHook_ = nullptr; // kept for compatibility; managed on hookThread_
     static constexpr UINT WM_HOOK_KEY_EVENT = WM_APP + 61;
     static constexpr UINT WM_HOOK_REINSTALL = WM_APP + 62;
 
@@ -51,7 +50,7 @@ public:
     std::function<void(PhysicalKey)> onKeyUp;
     std::function<void(int, bool)> onMouseClick;
 
-    static inline InputEngine* s_hookInstance = nullptr;
+    static inline thread_local InputEngine* s_hookInstance = nullptr;
 
     static LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         if (nCode == HC_ACTION && s_hookInstance && lParam) {
@@ -73,31 +72,30 @@ public:
         uninstallKeyboardHook();
     }
 
-    void installKeyboardHook(HWND notifyHwnd = nullptr) {
+    void installKeyboardHook(HWND notifyHwnd, bool reinstall = false) {
         if (notifyHwnd) hookNotifyHwnd_.store(notifyHwnd, std::memory_order_relaxed);
-        s_hookInstance = this;
         if (hookThread_.joinable()) {
             DWORD tid = hookThreadId_.load(std::memory_order_acquire);
-            if (tid != 0 && !kbHookActive_.load(std::memory_order_acquire)) {
-                PostThreadMessageW(tid, WM_HOOK_REINSTALL, 0, 0);
+            if (tid != 0 && (reinstall || !kbHookActive_.load(std::memory_order_acquire))) {
+                PostThreadMessageW(tid, WM_HOOK_REINSTALL, reinstall, 0);
             }
             return;
         }
         hookThreadId_.store(0, std::memory_order_relaxed);
         hookThread_ = std::thread([this]() {
+            s_hookInstance = this;
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
             MSG msg = {};
             PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
             hookThreadId_.store(GetCurrentThreadId(), std::memory_order_release);
 
             HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
-            kbHook_ = hook;
             kbHookActive_.store(hook != nullptr, std::memory_order_release);
 
             while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                if (msg.message == WM_HOOK_REINSTALL && !hook) {
+                if (msg.message == WM_HOOK_REINSTALL && (!hook || msg.wParam)) {
+                    if (hook) UnhookWindowsHookEx(hook);
                     hook = SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
-                    kbHook_ = hook;
                     kbHookActive_.store(hook != nullptr, std::memory_order_release);
                 }
             }
@@ -105,7 +103,7 @@ public:
                 UnhookWindowsHookEx(hook);
                 hook = nullptr;
             }
-            kbHook_ = nullptr;
+            s_hookInstance = nullptr;
             kbHookActive_.store(false, std::memory_order_release);
             hookThreadId_.store(0, std::memory_order_release);
         });
@@ -128,7 +126,6 @@ public:
             }
             hookThread_.join();
         }
-        if (s_hookInstance == this) s_hookInstance = nullptr;
     }
 
     void drainHookEvents() {
@@ -139,6 +136,7 @@ public:
             local.swap(hookQueue_);
         }
         for (const HookKeyEvent& ev : local) {
+            if (isTypingKey(ev.key)) lastHookTypingTime_ = nowSeconds();
             setRawKeyState(ev.key, ev.isDown);
         }
     }
@@ -320,15 +318,24 @@ public:
         mouseVelocity = { 0.0f, 0.0f };
         GetCursorPos(&lastCursorPos);
         lastRawKbTime_ = 0.0;
+        lastRawTypingTime_ = lastHookTypingTime_ = lastFallbackTypingTime_ = -10.0;
+        nextKeyboardRecoveryTime_ = 0.0;
         lastRawMouseTime_ = 0.0;
         lastRawLeftBtnTime_ = 0.0;
         lastRawRightBtnTime_ = 0.0;
         lastRawOtherBtnTime_ = 0.0;
     }
 
-    /// Seconds since the last keyboard WM_INPUT arrived (used to spot UIPI-blocked games).
-    double secondsSinceRawKeyboard(double now) const {
-        return lastRawKbTime_ > 0.0 ? now - lastRawKbTime_ : 1e9;
+    void recoverKeyboardDelivery(HWND hwnd, double now, bool fullscreen) {
+        if (now < nextKeyboardRecoveryTime_) return;
+        const bool rawStalled = fullscreen && now - lastRawKbTime_ > 3.0;
+        // A modifier can still arrive through Raw Input when ordinary cloud-desktop keys are missing.
+        const bool typingUsesFallback = now - lastFallbackTypingTime_ < 1.0
+            && lastFallbackTypingTime_ - std::max(lastRawTypingTime_, lastHookTypingTime_) > 0.25;
+        if (!rawStalled && !typingUsesFallback) return;
+        nextKeyboardRecoveryTime_ = now + 5.0;
+        registerRawInput(hwnd);
+        installKeyboardHook(hwnd, typingUsesFallback);
     }
 
     static bool isMouseButtonsSwapped() {
@@ -362,6 +369,7 @@ public:
 
             bool isBreak = (kb.Flags & RI_KEY_BREAK) != 0;
             lastRawKbTime_ = nowSeconds();
+            if (isTypingKey(key)) lastRawTypingTime_ = lastRawKbTime_;
             setRawKeyState(key, !isBreak);
         } else if (raw->header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& m = raw->data.mouse;
@@ -484,6 +492,10 @@ private:
     std::unordered_map<PhysicalKey, double> rawKeyDownTime_;
     std::unordered_map<HANDLE, bool> verifiedPenDeviceCache_;
     double lastRawKbTime_ = 0.0;
+    double lastRawTypingTime_ = -10.0;
+    double lastHookTypingTime_ = -10.0;
+    double lastFallbackTypingTime_ = -10.0;
+    double nextKeyboardRecoveryTime_ = 0.0;
     double lastRawMouseTime_ = 0.0;
     double lastRawLeftBtnTime_ = 0.0;
     double lastRawRightBtnTime_ = 0.0;
@@ -492,6 +504,11 @@ private:
     double lastTabletEventTime_ = 0.0;
     double lastRegularMouseEventTime_ = 0.0;
     double lastTabletScanTime_ = 0.0;
+
+    static bool isTypingKey(PhysicalKey key) {
+        int vk = physicalKeyToVk(key);
+        return (vk >= 'A' && vk <= 'Z') || vk == VK_BACK || vk == VK_DELETE;
+    }
 
     void setRawKeyState(PhysicalKey key, bool isDown) {
         if (isDown) {
@@ -581,6 +598,7 @@ private:
             bool inRaw = rawKeys_.count(e.key) > 0;
             bool inAsync = asyncKeys_.count(e.key) > 0;
             if (isDown && !inRaw && !inAsync) {
+                if (isTypingKey(e.key)) lastFallbackTypingTime_ = now;
                 asyncKeys_.insert(e.key);
                 recomputeUnifiedKeys(e.key);
             }

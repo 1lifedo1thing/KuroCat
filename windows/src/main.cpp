@@ -413,6 +413,7 @@ bool setAutoStartEnabled(bool enable) {
     if (enable) {
         std::wstring cmd = getCurrentExeQuotedPath();
         if (!cmd.empty()) {
+            cmd += L" --no-elevate";
             ok = (RegSetValueExW(hKey, L"KuroCat", 0, REG_SZ, (const BYTE*)cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
         }
     } else {
@@ -1280,7 +1281,7 @@ void recoverAfterSystemEvent(AppState& app) {
     double now = nowSeconds();
     app.input.resetAllState();
     app.input.registerRawInput(app.hwnd);
-    app.input.installKeyboardHook(app.hwnd);
+    app.input.installKeyboardHook(app.hwnd, true);
     if (app.settings.obsCaptureMode > 0 && app.settings.obsHideDesktop) {
         applyOBSMode(app);
     }
@@ -1564,12 +1565,7 @@ void housekeeping(AppState& app) {
         }
     }
 
-    // Some fullscreen/DirectInput games reset or starve Raw Input when taking focus;
-    // periodically re-register RIDEV_INPUTSINK while a fullscreen app is active and no raw keys arrive.
-    if (fullscreenFg && app.input.secondsSinceRawKeyboard(now) > 3.0) {
-        app.input.registerRawInput(app.hwnd);
-        if (!app.input.kbHook_) app.input.installKeyboardHook();
-    }
+    app.input.recoverKeyboardDelivery(app.hwnd, now, fullscreenFg);
 
     // Detect admin-level apps (WPS Office/PPT, games, admin terminals) whose keystrokes Windows withholds (UIPI).
     app.foregroundBlocksKeys = false;
@@ -4644,8 +4640,7 @@ double desiredFrameInterval(const AppState& app, double now) {
                   app.physics.petHeadIntensity > 0.05f ||
                   app.physics.petBodyIntensity > 0.05f;
     if (active) return FRAME_INTERVAL; // 60 Hz when active
-    // 30 Hz while music plays (matches macOS). At 20 Hz the ~0.54 s headphone nod got only ~10 frames, and on the
-    // default 15.6 ms timer tick they landed 47/62 ms apart, so it visibly stuttered until input bumped it to 60 Hz (#52).
+    // Keep the headphone animation at 30 Hz after keyboard and mouse input stops (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 1.0 / 30.0;
     if (app.physics.sleepiness > 0.5f) return 0.10; // 10 Hz when sleeping
     return 0.05; // 20 Hz when idle awake
@@ -4676,7 +4671,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 app->input.handleRawInput(lParam);
                 app->nextFrameTime = std::min(app->nextFrameTime, nowSeconds());
             }
-            return 0;
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
         case WM_INPUT_DEVICE_CHANGE:
             if (app) {
                 app->input.invalidateDeviceCache();

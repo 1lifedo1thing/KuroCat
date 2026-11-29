@@ -243,6 +243,7 @@ inline PhysicalKey mapRawInputKey(USHORT makeCode, USHORT flags, USHORT vkey) {
     if (vkey == VK_SPACE) return PhysicalKey::Space;
     if (vkey == VK_RETURN) return PhysicalKey::Enter;
     if (vkey == VK_BACK) return PhysicalKey::Backspace;
+    if (vkey == VK_DELETE) return PhysicalKey::ForwardDelete;
     if (vkey == VK_ESCAPE) return PhysicalKey::Escape;
     if (vkey == VK_UP) return PhysicalKey::ArrowUp;
     if (vkey == VK_DOWN) return PhysicalKey::ArrowDown;
