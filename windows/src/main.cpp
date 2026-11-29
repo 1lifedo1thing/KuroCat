@@ -2609,9 +2609,9 @@ void rebuildCombosAndSync(AppState& app) {
             size_t cnt = app.skins.skins.size();
             std::wstring bt = cnt > 0
                 ? (lang == UI_LANG_EN ? (L"Batch Delete (" + std::to_wstring(cnt) + L")")
-                   : lang == UI_LANG_RU ? (L"Удалить несколько (" + std::to_wstring(cnt) + L")")
+                   : lang == UI_LANG_RU ? (L"Удалить скины (" + std::to_wstring(cnt) + L")")
                       : (L"\u6279\u91CF\u5220\u9664\u76AE\u80A4 (" + std::to_wstring(cnt) + L")"))
-                : std::wstring(tr(L"\u6279\u91CF\u5220\u9664\u76AE\u80A4", L"Batch Delete", L"Удалить несколько"));
+                : std::wstring(tr(L"\u6279\u91CF\u5220\u9664\u76AE\u80A4", L"Batch Delete", L"Удалить скины"));
             SetWindowTextW(hBatch, bt.c_str());
             EnableWindow(hBatch, cnt > 0 ? TRUE : FALSE);
             InvalidateRect(hBatch, nullptr, TRUE);
@@ -3406,7 +3406,7 @@ void showSettingsWindow(AppState& app) {
         addTabCtrl(0, L"BUTTON", tr(L"\u5220\u9664", L"Delete", L"Удалить"), BS_OWNERDRAW | WS_TABSTOP, 430, y, 54, 24, ID_BTN_DEL_SKIN);
         y += dy;
 
-        addTabCtrl(0, L"STATIC", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Папка скинов"), SS_LEFT, xL, y + 3, 80, 20, 0);
+        addTabCtrl(0, L"STATIC", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Папка"), SS_LEFT, xL, y + 3, 80, 20, 0);
         addTabCtrl(0, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS | SS_NOPREFIX, xC, y + 4, 162, 18, ID_SKINS_DIR_PATH, app.settingsSubFont);
         addTabCtrl(0, L"BUTTON", tr(L"\u66F4\u6539", L"Choose", L"Изменить"), BS_OWNERDRAW | WS_TABSTOP, 288, y, 60, 24, ID_BTN_CHOOSE_SKINS_DIR);
         addTabCtrl(0, L"BUTTON", tr(L"\u6253\u5F00", L"Open", L"Открыть"), BS_OWNERDRAW | WS_TABSTOP, 354, y, 58, 24, ID_BTN_OPEN_SKINS_DIR);
@@ -3418,7 +3418,7 @@ void showSettingsWindow(AppState& app) {
         addTabCtrl(0, L"BUTTON", tr(L"\u5BFC\u5165\u2026", L"Import...", L"Импорт..."), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_IMPORT_KB);
         y += dy;
 
-        addTabCtrl(0, L"STATIC", tr(L"\u77B3\u8272", L"Eye Color", L"Цвет глаз"), SS_LEFT, xL, y + 3, 80, 20, 0);
+        addTabCtrl(0, L"STATIC", tr(L"\u77B3\u8272", L"Eye Color", L"Глаза"), SS_LEFT, xL, y + 3, 80, 20, 0);
         addTabCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, xC, y, 280, 220, ID_EYE_COMBO);
         addTabCtrl(0, L"BUTTON", tr(L"\u6846\u9009\u8C03\u6574", L"Edit Box", L"Рамка правки"), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_EDIT_MODE);
         y += dy;
@@ -3431,7 +3431,7 @@ void showSettingsWindow(AppState& app) {
         HWND rotSb = addTabCtrl(0, L"SCROLLBAR", L"", SBS_HORZ | WS_TABSTOP, xC, y + 3, 228, 18, ID_ROT_SCROLL);
         SetScrollRange(rotSb, SB_CTL, -180, 180, FALSE);
         addTabCtrl(0, L"STATIC", L"0\u00B0", SS_RIGHT, 354, y + 3, 44, 20, ID_ROT_VAL);
-        addTabCtrl(0, L"BUTTON", tr(L"\u56DE\u6B63 0\u00B0", L"Reset 0\u00B0", L"Сбросить на 0°"), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_ROT_ZERO);
+        addTabCtrl(0, L"BUTTON", tr(L"\u56DE\u6B63 0\u00B0", L"Reset 0\u00B0", L"На 0°"), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_ROT_ZERO);
         y += dy;
 
         addTabCtrl(0, L"STATIC", tr(L"\u684C\u5BA0\u5927\u5C0F", L"Scale", L"Размер"), SS_LEFT, xL, y + 3, 80, 20, 0);
@@ -3499,7 +3499,7 @@ void showSettingsWindow(AppState& app) {
         addTabCtrl(2, L"BUTTON", app.isElevated ? tr(L"\u5DF2\u7BA1\u7406\u5458\u8FD0\u884C", L"Running as Admin", L"Запущено от имени администратора")
                                                 : tr(L"\u7BA1\u7406\u5458\u8EAB\u4EFD\u91CD\u542F", L"Restart as Admin", L"Перезапустить от имени администратора"),
                    BS_OWNERDRAW | WS_TABSTOP, xL, y, 150, 24, ID_BTN_RELAUNCH_ADMIN);
-        addTabCtrl(2, L"BUTTON", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Папка скинов"), BS_OWNERDRAW | WS_TABSTOP, 312, y, 82, 24, ID_BTN_SKINS_DIR);
+        addTabCtrl(2, L"BUTTON", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Папка"), BS_OWNERDRAW | WS_TABSTOP, 312, y, 82, 24, ID_BTN_SKINS_DIR);
         addTabCtrl(2, L"BUTTON", tr(L"\u952E\u76D8\u76EE\u5F55", L"Keyboards", L"Клавиатуры"), BS_OWNERDRAW | WS_TABSTOP, 402, y, 82, 24, ID_BTN_KB_DIR);
         y += dy + 8;
 
@@ -3519,8 +3519,8 @@ void showSettingsWindow(AppState& app) {
     }
 
     // Bottom Clean Action Bar (no emoji)
-    addCtrl(L"BUTTON", tr(L"\u6279\u91CF\u5220\u9664\u76AE\u80A4", L"Batch Delete", L"Удалить несколько"), BS_OWNERDRAW | WS_TABSTOP, 20, H - 40, 148, 28, ID_BTN_BATCH_DEL_SKIN);
-    addCtrl(L"BUTTON", tr(L"\u5BFC\u5165\u76AE\u80A4\u2026", L"Import Skin...", L"Импортировать скин..."), BS_OWNERDRAW | WS_TABSTOP, W - 20 - 128, H - 40, 128, 28, ID_BTN_DRESSING);
+    addCtrl(L"BUTTON", tr(L"\u6279\u91CF\u5220\u9664\u76AE\u80A4", L"Batch Delete", L"Удалить скины"), BS_OWNERDRAW | WS_TABSTOP, 20, H - 40, 148, 28, ID_BTN_BATCH_DEL_SKIN);
+    addCtrl(L"BUTTON", tr(L"\u5BFC\u5165\u76AE\u80A4\u2026", L"Import Skin...", L"Импорт скина..."), BS_OWNERDRAW | WS_TABSTOP, W - 20 - 128, H - 40, 128, 28, ID_BTN_DRESSING);
 
     settings_ui::rebuildCombosAndSync(app);
     switchSettingsTab(app, app.settingsTab);

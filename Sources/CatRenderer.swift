@@ -112,7 +112,21 @@ enum CatRenderer {
         mark.clipToBib || (mark.space == .head && !mark.stroke && isMilkMark(mark) && mark.points.contains { abs($0.x) > 46 })
     }
 
-    static let permissionPillRect = CGRect(x: 92, y: 294, width: 176, height: 22)
+    /// Permission pill: centred under the cat and wide enough for its (localised) text, never wider than
+    /// the canvas. Long translations shrink the font a little instead of overflowing the outline.
+    static func permissionPillLayout(for text: String) -> (rect: CGRect, font: NSFont) {
+        let minW: CGFloat = 176, maxW = CatPhysics.canvasSize.width - 8, padding: CGFloat = 24
+        var size: CGFloat = 10.5
+        var font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        var textW = (text as NSString).size(withAttributes: [.font: font]).width
+        while textW + padding > maxW && size > 8 {
+            size -= 0.5
+            font = NSFont.systemFont(ofSize: size, weight: .semibold)
+            textW = (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let w = max(minW, min(maxW, ceil(textW) + padding))
+        return (CGRect(x: CatPhysics.canvasSize.width / 2 - w / 2, y: 294, width: w, height: 22), font)
+    }
     static let editRotateHandle = CGPoint(x: 180, y: 12)
     static let editCorners: [CGPoint] = [
         CGPoint(x: 10, y: 26),   // 0: top-left
@@ -187,7 +201,8 @@ enum CatRenderer {
 
     /// Hit test in 360x320 logical canvas coordinates for smart click-through & petting.
     static func hitTest(point p: CGPoint, physics: CatPhysics, showPermissionPill: Bool) -> CatHitZone {
-        if showPermissionPill && permissionPillRect.insetBy(dx: -4, dy: -4).contains(p) {
+        if showPermissionPill,
+           permissionPillLayout(for: InputEngine.shared.status.permissionPillText).rect.insetBy(dx: -4, dy: -4).contains(p) {
             return .permissionPill
         }
 
@@ -5267,7 +5282,8 @@ enum CatRenderer {
     // MARK: - Non-Intrusive Permission Pill
 
     private static func drawPermissionPill(in ctx: CGContext, text: String) {
-        let r = permissionPillRect
+        let layout = permissionPillLayout(for: text)
+        let r = layout.rect
         let path = CGPath(roundedRect: r, cornerWidth: 11, cornerHeight: 11, transform: nil)
 
         ctx.saveGState()
@@ -5281,7 +5297,7 @@ enum CatRenderer {
         ctx.strokePath()
 
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+            .font: layout.font,
             .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
         ]
         let str = NSAttributedString(string: text, attributes: attrs)
