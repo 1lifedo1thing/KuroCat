@@ -117,7 +117,7 @@ open KuroCat.app
 <details>
 <summary>❓ Windows FAQ & Build from Source</summary>
 
-- **Follows mouse but not keyboard in a game?** Games running as Administrator isolate keystrokes from normal apps. Right-click the cat → **Restart as administrator** (or enable **Always run as administrator**).
+- **Follows mouse but not keyboard in a game?** Games running as Administrator isolate keystrokes from normal apps. Right-click the cat → **Restart as administrator** (or enable **Run as Admin on Manual Launch**).
 - **Cat disappears in-game?** Switch the game from *Exclusive Fullscreen* to *Borderless / Windowed Fullscreen*.
 - **Still prompted to update after downloading?** An older process was still running; newer builds auto-close older instances on launch.
 

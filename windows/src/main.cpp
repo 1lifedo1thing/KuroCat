@@ -3493,7 +3493,7 @@ void showSettingsWindow(AppState& app) {
         y += dy;
 
         addTabCtrl(2, L"BUTTON", tr(L"\u542C\u6B4C\u81EA\u52A8\u6234\u8033\u673A", L"Auto Headphones on Music", L"Наушники, когда играет музыка"), BS_AUTOCHECKBOX | WS_TABSTOP, xL, y, 220, 22, ID_CHK_AUTO_HEADPHONES);
-        addTabCtrl(2, L"BUTTON", tr(L"\u59CB\u7EC8\u7BA1\u7406\u5458\u8FD0\u884C", L"Always Run as Admin", L"Всегда от имени администратора"), BS_AUTOCHECKBOX | WS_TABSTOP, xR, y, 216, 22, ID_CHK_RUN_ADMIN);
+        addTabCtrl(2, L"BUTTON", tr(L"手动启动时以管理员运行", L"Run as Admin on Manual Launch", L"Ручной запуск от админа"), BS_AUTOCHECKBOX | WS_TABSTOP, xR, y, 216, 22, ID_CHK_RUN_ADMIN);
         y += dy;
 
         addTabCtrl(2, L"BUTTON", app.isElevated ? tr(L"\u5DF2\u7BA1\u7406\u5458\u8FD0\u884C", L"Running as Admin", L"Запущено от имени администратора")
@@ -5365,8 +5365,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.kbLibrary.reload();
     app.isElevated = isCurrentProcessElevated();
 
-    // "Always run as administrator": hand over to an elevated copy (one UAC prompt). If the user
-    // declines, simply carry on non-elevated.
+    // Manual launches can hand over to an elevated copy. If the user declines, carry on
+    // non-elevated. The login startup command supplies --no-elevate.
     if (app.settings.runAsAdmin && !app.isElevated && !noElevate) {
         if (hMutex) { CloseHandle(hMutex); hMutex = nullptr; }
         if (relaunchSelfElevated(L"--takeover --no-elevate")) {
