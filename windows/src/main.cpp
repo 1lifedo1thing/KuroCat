@@ -5227,6 +5227,45 @@ bool handleNativeSelfUpdateIfRequested() {
     return false;
 }
 
+std::wstring layoutKeyBadge(PhysicalKey key, UINT scanCode) {
+    const auto fallback = keyBadgeLabel(key);
+    if (fallback.size() != 1 || fallback.front() > 0x7f) return {};
+    // Windows 10 1607 introduced ToUnicodeEx's no-state-change flag.
+    static const bool canTranslateWithoutChangingState = [] {
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        const auto getVersion = reinterpret_cast<RtlGetVersionFn>(
+            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+        OSVERSIONINFOW version = {};
+        version.dwOSVersionInfoSize = sizeof(version);
+        return getVersion && getVersion(&version) == 0 &&
+            (version.dwMajorVersion > 10 || (version.dwMajorVersion == 10 && version.dwBuildNumber >= 14393));
+    }();
+    if (!canTranslateWithoutChangingState) return {};
+
+    if (scanCode == 0) {
+        for (UINT candidate = 1; candidate < 0x36; ++candidate) {
+            if (mapRawInputKey(static_cast<USHORT>(candidate), 0, 0) == key) {
+                scanCode = candidate;
+                break;
+            }
+        }
+    }
+    // The keypad's digits and operations have their own fixed key labels.
+    if (scanCode == 0 || scanCode >= 0x47) return {};
+    const HWND foreground = GetForegroundWindow();
+    const DWORD thread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const HKL layout = GetKeyboardLayout(thread);
+    const UINT vk = MapVirtualKeyExW(scanCode, MAPVK_VSC_TO_VK_EX, layout);
+    if (!vk) return {};
+    BYTE keys[256] = {};
+    WCHAR chars[8] = {};
+    const int length = ToUnicodeEx(vk, scanCode, keys, chars, ARRAYSIZE(chars), 4, layout);
+    if (length == 0 || chars[0] <= L' ' || chars[0] == 0x7f) return {};
+    const int count = length < 0 ? 1 : length;
+    CharUpperBuffW(chars, count);
+    return std::wstring(chars, count);
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
@@ -5311,7 +5350,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
-    app.input.onKeyDown = [&](PhysicalKey k) {
+    app.input.onKeyDown = [&](PhysicalKey k, UINT scanCode) {
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
@@ -5320,7 +5359,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
+        auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
+        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
+                                   &app.input.activeKeys, label);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {

@@ -2,6 +2,7 @@
 #include <gdk/gdk.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>
 #ifdef None
 #undef None
 #endif
@@ -3398,6 +3399,24 @@ static gboolean onWakeSignal(gpointer) {
     return G_SOURCE_CONTINUE;
 }
 
+static std::string layoutKeyBadge(PhysicalKey key, uint16_t keycode) {
+    if (keyBadgeLabel(key).size() != 1 || keycode < 8 || keycode > 255) return {};
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display || !GDK_IS_X11_DISPLAY(display)) return {};
+    Display* xDisplay = gdk_x11_display_get_xdisplay(display);
+    XkbStateRec state = {};
+    if (XkbGetState(xDisplay, XkbUseCoreKbd, &state) != Success) return {};
+    guint keyval = 0;
+    // GDK refreshes its keymap when the compositor replaces the layout, as well as when the group changes.
+    if (!gdk_keymap_translate_keyboard_state(gdk_keymap_get_for_display(display), keycode,
+            static_cast<GdkModifierType>(0), state.group, &keyval, nullptr, nullptr, nullptr)) return {};
+    const gunichar character = gdk_keyval_to_unicode(keyval);
+    if (!g_unichar_isprint(character) || g_unichar_isspace(character)) return {};
+    char utf8[6] = {};
+    const int length = g_unichar_to_utf8(g_unichar_toupper(character), utf8);
+    return std::string(utf8, length);
+}
+
 int main(int argc, char** argv) {
     SkinSpec::appVersion = APP_VERSION; // skins carrying a newer minAppVersion are refused with an upgrade hint
     if (argc > 1 && (std::strcmp(argv[1], "--version") == 0 || std::strcmp(argv[1], "-v") == 0)) {
@@ -3447,7 +3466,7 @@ int main(int argc, char** argv) {
         setAutoStartEnabled(true);
     }
 
-    app.input.onKeyDown = [&](PhysicalKey k) {
+    app.input.onKeyDown = [&](PhysicalKey k, uint16_t keycode) {
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
@@ -3456,7 +3475,8 @@ int main(int argc, char** argv) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input);
+        auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
+        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down) dismissEditBoxOnOutsideClick(app);

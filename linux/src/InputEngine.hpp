@@ -59,7 +59,7 @@ public:
     std::atomic<bool> isXI2Active{false};
     std::atomic<bool> isEvdevActive{false};
 
-    std::function<void(PhysicalKey)> onKeyDown;
+    std::function<void(PhysicalKey, uint16_t)> onKeyDown;
     std::function<void(PhysicalKey)> onKeyUp;
     std::function<void(int, bool)> onMouseClick;
 
@@ -148,7 +148,7 @@ public:
             } else if (e.isMouseBtn) {
                 updateMouseButton(e.mouseButton, e.isDown);
             } else {
-                setKeyState(e.key, e.isDown, e.fromEvdev);
+                setKeyState(e.key, e.isDown, e.fromEvdev, e.keycode);
             }
         }
 
@@ -364,6 +364,7 @@ private:
         bool isResetKeys = false;
         int mouseButton = 0;
         PhysicalKey key = PhysicalKey::None;
+        uint16_t keycode = 0;
     };
 
     std::atomic<bool> running_{false};
@@ -411,10 +412,10 @@ private:
     bool hasXi2HwSnapshot_ = false;
     std::deque<double> recentKeyTimes_;
 
-    void pushKey(PhysicalKey k, bool isDown, bool fromEvdev) {
+    void pushKey(PhysicalKey k, bool isDown, bool fromEvdev, uint16_t keycode) {
         if (k == PhysicalKey::None) return;
         std::lock_guard<std::mutex> lk(mu_);
-        queue_.push_back({ false, fromEvdev, isDown, false, 0, k });
+        queue_.push_back({ false, fromEvdev, isDown, false, 0, k, keycode });
     }
 
     void pushMouseBtn(int btn, bool isDown, bool fromEvdev) {
@@ -427,7 +428,7 @@ private:
         queue_.push_back({ false, false, false, true, 0, PhysicalKey::None });
     }
 
-    void setKeyState(PhysicalKey key, bool isDown, bool fromEvdev) {
+    void setKeyState(PhysicalKey key, bool isDown, bool fromEvdev, uint16_t keycode) {
         bool wasActive = activeKeys.count(key) > 0;
         if (fromEvdev) {
             if (isDown) evdevKeys_.insert(key);
@@ -449,7 +450,7 @@ private:
             lastKeyActivityTime = now;
             recentKeyTimes_.push_back(now);
             totalKeystrokesToday++;
-            if (onKeyDown) onKeyDown(key);
+            if (onKeyDown) onKeyDown(key, keycode);
         } else if (wasActive && !isNowActive) {
             keyDownTime_.erase(key);
             pressedOrder.erase(std::remove(pressedOrder.begin(), pressedOrder.end(), key), pressedOrder.end());
@@ -597,7 +598,7 @@ private:
                             int kc = raw->detail;
                             if (kc >= 8) {
                                 PhysicalKey pk = mapLinuxEvdevKey((uint16_t)(kc - 8));
-                                pushKey(pk, ev.xcookie.evtype == XI_RawKeyPress, false);
+                                pushKey(pk, ev.xcookie.evtype == XI_RawKeyPress, false, static_cast<uint16_t>(kc));
                             }
                         } else if (ev.xcookie.evtype == XI_RawButtonPress || ev.xcookie.evtype == XI_RawButtonRelease) {
                             bool down = (ev.xcookie.evtype == XI_RawButtonPress);
@@ -710,7 +711,7 @@ private:
                         else if (ev.code == BTN_MIDDLE) pushMouseBtn(2, isDown, true);
                         else {
                             PhysicalKey pk = mapLinuxEvdevKey(ev.code);
-                            pushKey(pk, isDown, true);
+                            pushKey(pk, isDown, true, static_cast<uint16_t>(ev.code + 8));
                         }
                     } else if (ev.type == EV_REL) {
                         std::lock_guard<std::mutex> lk(mu_);

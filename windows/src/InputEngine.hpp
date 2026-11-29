@@ -46,7 +46,7 @@ public:
     static constexpr UINT WM_HOOK_KEY_EVENT = WM_APP + 61;
     static constexpr UINT WM_HOOK_REINSTALL = WM_APP + 62;
 
-    std::function<void(PhysicalKey)> onKeyDown;
+    std::function<void(PhysicalKey, UINT)> onKeyDown;
     std::function<void(PhysicalKey)> onKeyUp;
     std::function<void(int, bool)> onMouseClick;
 
@@ -61,7 +61,7 @@ public:
                 USHORT flags = (kb->flags & LLKHF_EXTENDED) ? RI_KEY_E0 : 0;
                 PhysicalKey key = mapRawInputKey((USHORT)kb->scanCode, flags, (USHORT)kb->vkCode);
                 if (key != PhysicalKey::None) {
-                    s_hookInstance->enqueueHookKeyEvent(key, isDown);
+                    s_hookInstance->enqueueHookKeyEvent(key, isDown, kb->scanCode | ((kb->flags & LLKHF_EXTENDED) ? 0xe000 : 0));
                 }
             }
         }
@@ -137,7 +137,7 @@ public:
         }
         for (const HookKeyEvent& ev : local) {
             if (isTypingKey(ev.key)) lastHookTypingTime_ = nowSeconds();
-            setRawKeyState(ev.key, ev.isDown);
+            setRawKeyState(ev.key, ev.isDown, ev.scanCode);
         }
     }
 
@@ -370,7 +370,7 @@ public:
             bool isBreak = (kb.Flags & RI_KEY_BREAK) != 0;
             lastRawKbTime_ = nowSeconds();
             if (isTypingKey(key)) lastRawTypingTime_ = lastRawKbTime_;
-            setRawKeyState(key, !isBreak);
+            setRawKeyState(key, !isBreak, kb.MakeCode | ((kb.Flags & RI_KEY_E0) ? 0xe000 : 0) | ((kb.Flags & RI_KEY_E1) ? 0xe100 : 0));
         } else if (raw->header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& m = raw->data.mouse;
             double now = nowSeconds();
@@ -466,13 +466,14 @@ private:
     struct HookKeyEvent {
         PhysicalKey key;
         bool isDown;
+        UINT scanCode;
     };
 
-    void enqueueHookKeyEvent(PhysicalKey key, bool isDown) {
+    void enqueueHookKeyEvent(PhysicalKey key, bool isDown, UINT scanCode) {
         {
             std::lock_guard<std::mutex> lk(hookQueueMu_);
             if (hookQueue_.size() < 256) {
-                hookQueue_.push_back({key, isDown});
+                hookQueue_.push_back({key, isDown, scanCode});
             }
         }
         HWND h = hookNotifyHwnd_.load(std::memory_order_relaxed);
@@ -510,7 +511,7 @@ private:
         return (vk >= 'A' && vk <= 'Z') || vk == VK_BACK || vk == VK_DELETE;
     }
 
-    void setRawKeyState(PhysicalKey key, bool isDown) {
+    void setRawKeyState(PhysicalKey key, bool isDown, UINT scanCode) {
         if (isDown) {
             rawKeys_.insert(key);
             rawKeyDownTime_[key] = nowSeconds();
@@ -519,7 +520,7 @@ private:
             asyncKeys_.erase(key);
             rawKeyDownTime_.erase(key);
         }
-        recomputeUnifiedKeys(key);
+        recomputeUnifiedKeys(key, scanCode);
     }
 
     static int physicalKeyToVk(PhysicalKey k) {
@@ -657,7 +658,7 @@ private:
         }
     }
 
-    void recomputeUnifiedKeys(PhysicalKey key) {
+    void recomputeUnifiedKeys(PhysicalKey key, UINT scanCode = 0) {
         bool wasActive = activeKeys.count(key) > 0;
         bool isNowActive = (rawKeys_.count(key) > 0) || (asyncKeys_.count(key) > 0);
         if (isNowActive && !wasActive) {
@@ -668,7 +669,7 @@ private:
             lastKeyActivityTime = now;
             recentKeyTimes_.push_back(now);
             totalKeystrokesToday++;
-            if (onKeyDown) onKeyDown(key);
+            if (onKeyDown) onKeyDown(key, scanCode);
         } else if (!isNowActive && wasActive) {
             activeKeys.erase(key);
             pressedOrder.erase(std::remove(pressedOrder.begin(), pressedOrder.end(), key), pressedOrder.end());
