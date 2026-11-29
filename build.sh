@@ -110,6 +110,7 @@ COMMON_FLAGS=(
     -framework IOKit
     -framework CoreAudio
     -framework ApplicationServices
+    -framework Carbon
 )
 
 TMP_BIN_DIR="$(mktemp -d)"

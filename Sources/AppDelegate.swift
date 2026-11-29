@@ -114,10 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Wire dual-layer InputEngine -> CatPhysics
         let engine = InputEngine.shared
-        engine.onKeyDown = { [weak self] key in
+        engine.onKeyDown = { [weak self] key, nativeCode in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.overlayWindow.catView.physics.triggerKeyDown(key)
+                let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
+                self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
                 self.wakeToActive()
             }
         }

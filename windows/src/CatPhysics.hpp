@@ -504,7 +504,7 @@ public:
     bool isBlissfulSquint() const { return petBodyIntensity > 0.35f && !isHappyClosedEyes(); }
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings, bool douniTyping = false,
-                        const std::unordered_set<PhysicalKey>* activeKeys = nullptr) {
+                        const std::unordered_set<PhysicalKey>* activeKeys = nullptr, const std::wstring& badgeLabel = {}) {
         double now = nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
         keyGlow[vk] = 1.0f;
@@ -590,7 +590,7 @@ public:
         sleepiness = 0.0f;
 
         if (settings.showKeyBadges) {
-            spawnFloatingKeycap(keyBadgeLabel(key), pt, now);
+            spawnFloatingKeycap(badgeLabel.empty() ? keyBadgeLabel(key) : badgeLabel, pt, now);
         }
     }
 

@@ -616,7 +616,7 @@ final class CatPhysics {
 
     // MARK: - Input Hooks
 
-    func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
+    func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil, badgeLabel: String? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
         let vk = key.visualKey
         keyGlow[vk] = 1.0
@@ -709,7 +709,7 @@ final class CatPhysics {
 
         // Spawn floating keycap badge
         if CatSettings.shared.showKeyBadges {
-            spawnFloatingKeycap(label: key.badgeLabel, near: pt, now: now)
+            spawnFloatingKeycap(label: badgeLabel ?? key.badgeLabel, near: pt, now: now)
         }
     }
 

@@ -3,6 +3,7 @@ import AppKit
 import IOKit
 import IOKit.hid
 import ApplicationServices
+import Carbon
 
 enum InputEngineStatus: String {
     case fullHardware = "硬件级全状态监听中 (HID + EventTap)"
@@ -107,7 +108,7 @@ final class InputEngine {
     private(set) var isTapActive = false
 
     // Callbacks
-    var onKeyDown: ((PhysicalKey) -> Void)?
+    var onKeyDown: ((PhysicalKey, UInt16?) -> Void)?
     var onKeyUp: ((PhysicalKey) -> Void)?
     var onMouseClick: ((Int, Bool) -> Void)?   // button (0=L,1=R,2=Other), isDown
     var onStatusChanged: ((InputEngineStatus) -> Void)?
@@ -569,7 +570,9 @@ final class InputEngine {
             // Filter out HID error/rollover pseudo-usages (0x00..0x03)
             guard usage >= 0x04 else { return }
             if let key = PhysicalKey.fromHIDUsage(usage) {
-                setKeyState(key, isDown: intVal != 0, fromHID: true)
+                let codes = Self.keyToCGCodes[key]
+                let code = (0x59...0x62).contains(usage) ? codes?.last : codes?.first
+                setKeyState(key, isDown: intVal != 0, fromHID: true, nativeCode: code)
             }
             return
         }
@@ -683,7 +686,7 @@ final class InputEngine {
                     setKeyState(key, isDown: true, fromHID: false)
                     setKeyState(key, isDown: false, fromHID: false)
                 } else {
-                    setKeyState(key, isDown: true, fromHID: false)
+                    setKeyState(key, isDown: true, fromHID: false, nativeCode: keyCode)
                 }
             }
         case .keyUp:
@@ -814,7 +817,7 @@ final class InputEngine {
             if !self.isHIDActive && !self.isTapActive {
                 if event.type == .keyDown && !event.isARepeat {
                     if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
-                        self.setKeyState(key, isDown: true, fromHID: false)
+                        self.setKeyState(key, isDown: true, fromHID: false, nativeCode: event.keyCode)
                     }
                 } else if event.type == .keyUp {
                     if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
@@ -831,9 +834,31 @@ final class InputEngine {
         }
     }
 
+    static func layoutBadge(for key: PhysicalKey, nativeCode: UInt16?) -> String? {
+        guard key.badgeLabel.utf8.count == 1,
+              let code = nativeCode ?? keyToCGCodes[key]?.first,
+              let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+
+        return withExtendedLifetime(source) {
+            let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+            guard let bytes = CFDataGetBytePtr(data) else { return nil }
+            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+            var deadKeyState: UInt32 = 0
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 8)
+            let capacity = chars.count
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                        1 << kUCKeyTranslateNoDeadKeysBit, &deadKeyState, capacity, &length, &chars)
+            guard status == noErr, length > 0 else { return nil }
+            let symbol = String(decoding: chars.prefix(length), as: UTF16.self)
+            return symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : symbol.uppercased()
+        }
+    }
+
     // MARK: - Unified Deduplicated State
 
-    private func setKeyState(_ key: PhysicalKey, isDown: Bool, fromHID: Bool) {
+    private func setKeyState(_ key: PhysicalKey, isDown: Bool, fromHID: Bool, nativeCode: UInt16? = nil) {
         let wasActive = activeKeys.contains(key)
 
         if fromHID {
@@ -866,7 +891,7 @@ final class InputEngine {
             incrementTodayStats()
             pressedOrder.removeAll { $0 == key }
             pressedOrder.append(key)
-            onKeyDown?(key)
+            onKeyDown?(key, nativeCode)
         } else if wasActive && !isNowActive {
             keyDownTimes.removeValue(forKey: key)
             pressedOrder.removeAll { $0 == key }

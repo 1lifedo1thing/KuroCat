@@ -438,7 +438,7 @@ public:
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings,
                         SkinTypingStyle typingStyle = SkinTypingStyle::Standard,
-                        const InputEngine* engine = nullptr) {
+                        const InputEngine* engine = nullptr, const std::string& badgeLabel = {}) {
         (void)engine;
         double now = nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
@@ -523,7 +523,7 @@ public:
         sleepiness = 0.0f;
 
         if (settings.showKeyBadges) {
-            spawnFloatingKeycap(keyBadgeLabel(key), pt, now);
+            spawnFloatingKeycap(badgeLabel.empty() ? keyBadgeLabel(key) : badgeLabel, pt, now);
         }
     }
 
