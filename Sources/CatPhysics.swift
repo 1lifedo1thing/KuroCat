@@ -200,6 +200,11 @@ final class CatSettings {
     }
     var appLanguage: AppLanguage { AppLanguage(rawValue: language) ?? .zh }
     var isEnglish: Bool { appLanguage == .en }
+    var alwaysHunt: Bool {
+        didSet { UserDefaults.standard.set(alwaysHunt, forKey: "KuroCat.AlwaysHunt") }
+    }
+    var showsKeyboardMarquee: Bool { keyboardMarquee && obsCaptureMode != 2 }
+
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
     var petInteraction: Bool {
@@ -302,6 +307,7 @@ final class CatSettings {
         enableDragAnimation = d.object(forKey: "KuroCat.EnableDragAnimation") as? Bool ?? true
         language = d.string(forKey: "KuroCat.Language") ?? "zh"
         petInteraction = d.object(forKey: "KuroCat.PetInteraction") as? Bool ?? true
+        alwaysHunt = d.bool(forKey: "KuroCat.AlwaysHunt")
         fullClickThrough = d.object(forKey: "KuroCat.FullClickThrough") as? Bool ?? false
         fullScreenOverlay = d.object(forKey: "KuroCat.FullScreenOverlay") as? Bool ?? true
         hourlyAnnouncement = d.object(forKey: "KuroCat.HourlyAnnouncement") as? Bool ?? true
@@ -962,7 +968,8 @@ final class CatPhysics {
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
-        let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+        let alwaysHunt = CatSettings.shared.alwaysHunt
+        let idleSeconds = !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
@@ -1010,7 +1017,11 @@ final class CatPhysics {
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
-        if !isScruffDragging && dizzyTimer <= 0 && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
+        if alwaysHunt {
+            huntIntensity.target = 1
+            fastMouseDuration = 0
+            dizzyTimer = 0
+        } else if !isScruffDragging && dizzyTimer <= 0 && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
             // Only rapid mouse shaking/flicking triggers hunting dilation (ignore casual movement)
             let boost = min(1.0, (mouseSpeed - 1500) / 1800.0)
             huntIntensity.target = min(1.0, huntIntensity.target + (0.40 + boost * 1.25) * dt)
@@ -1022,7 +1033,7 @@ final class CatPhysics {
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
 
-        if !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
+        if !alwaysHunt && !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
             fastMouseDuration += dt
             if fastMouseDuration >= 10.0 {
                 dizzyTimer = 6.0
@@ -1405,7 +1416,7 @@ final class CatPhysics {
         tailTyping.target = tailActiveNow ? 1 : 0
         tailTyping.step(dt: dt, stiffness: 180, damping: 24)
         // Marquee chase across the keyboard deck: steady sweep, faster while many keys are held.
-        if CatSettings.shared.keyboardMarquee {
+        if CatSettings.shared.showsKeyboardMarquee {
             marqueeBoost.target = max(0, min(1, (CGFloat(activeKeys.count) - 2) / 5))
             marqueeBoost.step(dt: dt, stiffness: 90, damping: 20)
             marqueePhase = (marqueePhase + dt * (0.42 + 0.40 * marqueeBoost.value)).truncatingRemainder(dividingBy: 1.0)

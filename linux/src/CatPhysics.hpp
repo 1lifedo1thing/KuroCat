@@ -60,6 +60,9 @@ struct CatSettings {
     int language = kuro_i18n::LANG_ZH; // 0 = 简体中文, 1 = English, 2 = Русский (config "language"; "isEnglish" kept for older builds)
     bool isEditMode = false; // runtime-only interactive resize & rotate box
     bool petInteraction = true;
+    bool alwaysHunt = false;
+
+    bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
     bool fullClickThrough = false;
     bool alwaysOnTop = true;
     // 60fps redraws of a translucent window overload software compositors (统信 UOS / 麒麟 on
@@ -125,6 +128,7 @@ struct CatSettings {
                 else if (k == "isEnglish") { if (!sawLanguage) language = (std::stoi(v) != 0) ? kuro_i18n::LANG_EN : kuro_i18n::LANG_ZH; }
                 else if (k == "language") { language = kuro_i18n::clampLanguage(std::stoi(v)); sawLanguage = true; }
                 else if (k == "petInteraction") petInteraction = (std::stoi(v) != 0);
+                else if (k == "alwaysHunt") alwaysHunt = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
@@ -176,6 +180,7 @@ struct CatSettings {
           << "isEnglish=" << (language == kuro_i18n::LANG_EN ? 1 : 0) << "\n"
           << "language=" << kuro_i18n::clampLanguage(language) << "\n"
           << "petInteraction=" << (petInteraction ? 1 : 0) << "\n"
+          << "alwaysHunt=" << (alwaysHunt ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "highFrameRate=" << (highFrameRate ? 1 : 0) << "\n"
@@ -709,7 +714,7 @@ public:
         }
 
         double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
-        double idleSec = lastAny > 0.0 ? (now - lastAny) : 0.0;
+        double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
             hasYawnedThisIdle_ = true;
@@ -753,7 +758,11 @@ public:
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
-        if (!isScruffDragging_ && dizzyTimer_ <= 0.0f && mouseSpeed > 1500.0f && petHeadIntensity < 0.25f && petBodyIntensity < 0.25f) {
+        if (settings.alwaysHunt) {
+            huntIntensity.target = 1.0f;
+            fastMouseDuration_ = 0.0f;
+            dizzyTimer_ = 0.0f;
+        } else if (!isScruffDragging_ && dizzyTimer_ <= 0.0f && mouseSpeed > 1500.0f && petHeadIntensity < 0.25f && petBodyIntensity < 0.25f) {
             float boost = std::min(1.0f, (mouseSpeed - 1500.0f) / 1800.0f);
             huntIntensity.target = std::min(1.0f, huntIntensity.target + (0.40f + boost * 1.25f) * dt);
             sleepiness = 0.0f;
@@ -763,7 +772,7 @@ public:
         huntIntensity.step(dt, 85.0f, 16.0f);
         float hunt = std::clamp(huntIntensity.value, 0.0f, 1.0f);
 
-        if (!isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
+        if (!settings.alwaysHunt && !isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
             fastMouseDuration_ += dt;
             if (fastMouseDuration_ >= 10.0f) {
                 dizzyTimer_ = 6.0f;
@@ -1154,7 +1163,7 @@ public:
         tailTyping.step(dt, 180.0f, 24.0f);
         // Marquee chase across the keyboard deck: a steady sweep that speeds up while
         // several keys are held, so a chord visibly "fan out" the light.
-        if (settings.keyboardMarquee) {
+        if (settings.showsKeyboardMarquee()) {
             marqueeBoost.target = std::clamp(((float)activeKeys.size() - 2.0f) / 5.0f, 0.0f, 1.0f);
             marqueeBoost.step(dt, 90.0f, 20.0f);
             marqueePhase = std::fmod(marqueePhase + dt * (0.42f + 0.40f * marqueeBoost.value), 1.0f);

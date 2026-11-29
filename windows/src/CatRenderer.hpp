@@ -375,7 +375,7 @@ public:
         }
 
         if (skin.renderStyle == SkinRenderStyle::Douni) {
-            drawDouniScene(g, physics, skin, kbSkin, settings.eyeTheme, settings.keyboardMarquee, settings.flipHorizontal);
+            drawDouniScene(g, physics, skin, kbSkin, settings.eyeTheme, settings.showsKeyboardMarquee(), settings.flipHorizontal);
             if (!physics.floatingKeycaps.empty()) {
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
@@ -390,7 +390,7 @@ public:
         // with scruff-lifted arched neck/back, 4 dangling swinging paws, carried peripherals, and limp drooping tail!)
         if (scruff > 0.005f) {
             drawNativeScruffDragCat(g, physics, skin, settings.eyeTheme, kbSkin, settings.keyboardTheme,
-                                    settings.showKeyLegends, settings.keyboardMarquee, settings.overrideSkinIris, scruff,
+                                    settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.overrideSkinIris, scruff,
                                     settings.flipHorizontal);
             if (!physics.floatingKeycaps.empty()) {
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
@@ -425,7 +425,7 @@ public:
         }
 
         // 2. Mini 65% Mechanical Keyboard (facing cat) + Backlit Glow
-        drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.keyboardMarquee, settings.flipHorizontal);
+        drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
 
         GraphicsState fallState = g.Save();
         if (dizzy > 0.01f) {
@@ -4369,7 +4369,7 @@ private:
                                         mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
                 }
                 drawDouniV2Keyboard(lg, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
-                                    settings.keyboardMarquee, ink, kbLW, impY, impT);
+                                    settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
                 lg.Restore(gs);
             });
         };
@@ -4516,7 +4516,7 @@ private:
         }
 
         drawDouniV2Keyboard(g, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
-                            settings.keyboardMarquee, ink, kbLW, impY, impT);
+                            settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
 
         Pt lTarget = { physics.douniLeftKeyTarget.point().x + impT * 10.0f, physics.douniLeftKeyTarget.point().y + impY * 8.5f };
         Pt leftToolTarget = isTablet

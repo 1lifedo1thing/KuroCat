@@ -102,6 +102,7 @@ struct LinuxApp {
     GtkWidget* setDragAnimChk = nullptr;
     GtkWidget* setAngerChk = nullptr;
     GtkWidget* setPetChk = nullptr;
+    GtkWidget* setAlwaysHuntChk = nullptr;
     GtkWidget* setBadgesChk = nullptr;
     GtkWidget* setMouseBadgesChk = nullptr;
     GtkWidget* setLegendsChk = nullptr;
@@ -1811,6 +1812,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setDragAnimChk, app.settings.enableDragAnimation);
     setChk(app.setAngerChk, app.settings.enableAnger);
     setChk(app.setPetChk, app.settings.petInteraction);
+    setChk(app.setAlwaysHuntChk, app.settings.alwaysHunt);
     setChk(app.setBadgesChk, app.settings.showKeyBadges);
     setChk(app.setMouseBadgesChk, app.settings.showMouseBadges);
     setChk(app.setLegendsChk, app.settings.showKeyLegends);
@@ -1928,7 +1930,7 @@ static void showSettingsWindow() {
         g_app->settingsWindow = nullptr;
         g_app->setCoatCombo = g_app->setDeleteSkinBtn = g_app->setBatchDeleteSkinBtn = g_app->setSkinsDirLabel = g_app->setResetSkinsDirBtn = g_app->setEyeCombo = g_app->setKbCombo = g_app->setDeleteKbBtn = nullptr;
         g_app->setScaleSlider = g_app->setScaleLabel = g_app->setRotSlider = g_app->setRotLabel = nullptr;
-        g_app->setFlipChk = g_app->setOutlineChk = g_app->setAngerChk = g_app->setPetChk = nullptr;
+        g_app->setFlipChk = g_app->setOutlineChk = g_app->setAngerChk = g_app->setPetChk = g_app->setAlwaysHuntChk = nullptr;
         g_app->setBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setMarqueeChk = g_app->setLevelKeyboardChk = g_app->setTypingLimbCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
         g_app->setAutostartChk = g_app->setHighFpsChk = g_app->setObsCombo = g_app->setObsHideChk = g_app->setLangCombo = nullptr;
@@ -2234,7 +2236,16 @@ static void showSettingsWindow() {
             g_app->settings.petInteraction = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(g), app.setPetChk, 0, r++, 3, 1);
+        gtk_grid_attach(GTK_GRID(g), app.setPetChk, 0, r, 1, 1);
+
+        app.setAlwaysHuntChk = gtk_check_button_new_with_label(tr("始终保持狩猎姿态", "Always Stay in Hunting Pose", "Всегда в охотничьей позе"));
+        g_signal_connect(app.setAlwaysHuntChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.alwaysHunt = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+            gtk_widget_queue_draw(g_app->drawArea);
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(g), app.setAlwaysHuntChk, 1, r++, 2, 1);
 
         app.setBadgesChk = gtk_check_button_new_with_label(tr("显示按键气泡", "Show Keyboard Key Badges", "Показывать пузырьки клавиш"));
         g_signal_connect(app.setBadgesChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
@@ -2687,6 +2698,31 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     CatRenderer::draw(cr, g_app->physics, g_app->settings, activeSkin(*g_app), activeKeyboardSkin(*g_app));
     cairo_restore(cr);
     return FALSE;
+}
+
+static void dismissEditBoxOnOutsideClick(LinuxApp& app) {
+    if (!app.settings.isEditMode || app.isDragging || app.isRotating || app.activeResizeCorner >= 0) return;
+    GdkWindow* overlay = gtk_widget_get_window(app.window);
+    if (!overlay) return;
+    GdkSeat* seat = gdk_display_get_default_seat(gdk_window_get_display(overlay));
+    GdkDevice* pointer = seat ? gdk_seat_get_pointer(seat) : nullptr;
+    if (!pointer) return;
+
+    gint x = 0, y = 0;
+    GdkWindow* underPointer = gdk_device_get_window_at_position(pointer, &x, &y);
+    if (underPointer && gdk_window_get_toplevel(underPointer) == overlay) {
+        gint originX = 0, originY = 0, overlayX = 0, overlayY = 0;
+        gdk_window_get_origin(underPointer, &originX, &originY);
+        gdk_window_get_origin(overlay, &overlayX, &overlayY);
+        const Pt point = {
+            (x + originX - overlayX) * CatPhysics::CanvasWidth / gdk_window_get_width(overlay),
+            (y + originY - overlayY) * CatPhysics::CanvasHeight / gdk_window_get_height(overlay)
+        };
+        if (CatRenderer::hitTestEditOverlay(point) >= 0) return;
+    }
+    app.settings.isEditMode = false;
+    updateInputShape(app);
+    gtk_widget_queue_draw(app.drawArea);
 }
 
 static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
@@ -3422,7 +3458,10 @@ int main(int argc, char** argv) {
         }
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input);
     };
-    app.input.onMouseClick = [&](int btn, bool down) { app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle); };
+    app.input.onMouseClick = [&](int btn, bool down) {
+        if (down) dismissEditBoxOnOutsideClick(app);
+        app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle);
+    };
     app.input.start();
 
     app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);

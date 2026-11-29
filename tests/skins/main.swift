@@ -11,6 +11,7 @@ final class RenderSettings {
  var activeSkin: SkinSpec { overrideSkin ?? SkinSpec.builtIn(coatTheme) }
  let showKeyBadges = false
  let keyboardMarquee = false
+ var showsKeyboardMarquee: Bool { keyboardMarquee && obsCaptureMode != 2 }
  let obsCaptureMode = 0
  let flipHorizontal = false
  let rotationDeg: CGFloat = 0

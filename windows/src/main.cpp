@@ -1301,53 +1301,8 @@ void recoverAfterSystemEvent(AppState& app) {
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
 }
 
-static std::wstring queryProcessBaseNameLower(DWORD pid) {
-    if (pid == 0) return L"";
-    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!hProc) return L"";
-    std::wstring res;
-    wchar_t path[MAX_PATH * 2] = {};
-    DWORD sz = (DWORD)(sizeof(path) / sizeof(path[0]));
-    if (QueryFullProcessImageNameW(hProc, 0, path, &sz) && sz > 0) {
-        const wchar_t* base = wcsrchr(path, L'\\');
-        base = base ? base + 1 : path;
-        res = base;
-        for (wchar_t& ch : res) ch = (wchar_t)towlower(ch);
-    }
-    CloseHandle(hProc);
-    return res;
-}
-
-static bool isKnownMediaOrBrowserProcess(const std::wstring& procName) {
-    if (procName.empty()) return false;
-    static const wchar_t* kApps[] = {
-        L"cloudmusic.exe", L"qqmusic.exe", L"spotify.exe", L"kugou.exe",
-        L"kwmusic.exe", L"kuwomusic.exe", L"sodamusic.exe", L"qishui.exe",
-        L"applemusic.exe", L"itunes.exe", L"foobar2000.exe", L"musicbee.exe",
-        L"aimp.exe", L"lx-music-desktop.exe", L"yesplaymusic.exe", L"cider.exe",
-        L"potplayermini64.exe", L"potplayermini.exe", L"vlc.exe", L"mpv.exe",
-        L"mpc-hc64.exe", L"mpc-be64.exe", L"wmplayer.exe", L"microsoft.media.player.exe",
-        L"tidal.exe", L"youtube music.exe", L"bilibili.exe", L"listen1.exe",
-        L"zyplayer.exe", L"kodi.exe", L"audacious.exe",
-        L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe",
-        L"opera.exe", L"opera_gx.exe", L"vivaldi.exe", L"arc.exe"
-    };
-    for (const wchar_t* appName : kApps) {
-        if (procName == appName) return true;
-    }
-    return false;
-}
-
-/// Returns true when any active audio output endpoint (speakers, 3.5mm/USB/Bluetooth headphones)
-/// currently has a non-system application outputting audible audio (videos, browsers, Apple Music,
-/// music players, etc.). Uses WASAPI endpoint enumeration + AudioSessionState + IAudioMeterInformation,
-/// checking both session-level and endpoint-level meters (fixes browsers / hardware-offloaded /
-/// spatial audio streams whose session peak reports 0.0f while endpoint peak > 0) plus a safe
-/// per-session fallback for Win11 Bluetooth A2DP / offload endpoints whose meters stay at 0.0f.
+/// Detect audible playback on an unmuted render endpoint with an active application session.
 static bool isSystemAudioPlaying() {
-    static std::unordered_set<std::wstring> s_sessionMeterWorkingKeys;
-    static std::unordered_set<std::wstring> s_epMeterWorkingDevices;
-
     IMMDeviceEnumerator* enumerator = nullptr;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                   __uuidof(IMMDeviceEnumerator), (void**)&enumerator);
@@ -1381,13 +1336,6 @@ static bool isSystemAudioPlaying() {
         IMMDevice* device = nullptr;
         if (FAILED(collection->Item(d, &device)) || !device) continue;
 
-        std::wstring devId;
-        LPWSTR rawDevId = nullptr;
-        if (SUCCEEDED(device->GetId(&rawDevId)) && rawDevId) {
-            devId = rawDevId;
-            CoTaskMemFree(rawDevId);
-        }
-
         // Skip muted or zero-volume output endpoints
         bool epMuted = false;
         float epVolume = 1.0f;
@@ -1404,19 +1352,12 @@ static bool isSystemAudioPlaying() {
             continue;
         }
 
-        // Query endpoint meter without skipping when epPeak <= 0.0005f (Win11 BT A2DP / offload
-        // endpoints often return S_OK with 0.0f peak even while playing audio).
-        float epPeak = 0.0f;
-        bool hasEpMeter = false;
-        UINT epMeterChannels = 0;
+        // Browser and offloaded audio may only appear on the endpoint meter.
+        bool endpointAudible = false;
         IAudioMeterInformation* epMeter = nullptr;
         if (SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, (void**)&epMeter)) && epMeter) {
-            float pk = 0.0f;
-            if (SUCCEEDED(epMeter->GetPeakValue(&pk))) {
-                epPeak = pk;
-                hasEpMeter = true;
-            }
-            epMeter->GetMeteringChannelCount(&epMeterChannels);
+            float peak = 0.0f;
+            endpointAudible = SUCCEEDED(epMeter->GetPeakValue(&peak)) && peak > 0.00015f;
             epMeter->Release();
         }
 
@@ -1432,11 +1373,9 @@ static bool isSystemAudioPlaying() {
                     AudioSessionState st = AudioSessionStateInactive;
                     if (SUCCEEDED(ctrl->GetState(&st)) && st == AudioSessionStateActive) {
                         bool isSystemSound = false;
-                        DWORD sessionPid = 0;
                         IAudioSessionControl2* ctrl2 = nullptr;
                         if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2)) && ctrl2) {
                             if (ctrl2->IsSystemSoundsSession() == S_OK) isSystemSound = true;
-                            ctrl2->GetProcessId(&sessionPid);
                             ctrl2->Release();
                         }
                         bool sessionMuted = false;
@@ -1450,43 +1389,15 @@ static bool isSystemAudioPlaying() {
                             sVol->Release();
                         }
                         if (!isSystemSound && !sessionMuted && sessionVolume > 0.001f) {
-                            std::wstring procName = queryProcessBaseNameLower(sessionPid);
-                            std::wstring sessionKey = devId + L"|"
-                                + (!procName.empty() ? procName
-                                    : (sessionPid != 0 ? (L"pid:" + std::to_wstring(sessionPid)) : L"sys"));
-                            float sPeak = 0.0f;
-                            bool hasSessionPeak = false;
+                            float sessionPeak = 0.0f;
+                            bool sessionAudible = false;
                             IAudioMeterInformation* sMeter = nullptr;
                             if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&sMeter)) && sMeter) {
-                                if (SUCCEEDED(sMeter->GetPeakValue(&sPeak))) {
-                                    hasSessionPeak = true;
-                                }
+                                sessionAudible = SUCCEEDED(sMeter->GetPeakValue(&sessionPeak)) && sessionPeak > 0.0001f;
                                 sMeter->Release();
                             }
-                            if (hasSessionPeak && sPeak > 0.0001f) {
-                                if (!devId.empty()) {
-                                    if (s_sessionMeterWorkingKeys.size() > 256) s_sessionMeterWorkingKeys.clear();
-                                    s_sessionMeterWorkingKeys.insert(sessionKey);
-                                }
-                                found = true;
-                            } else if (hasEpMeter && epPeak > 0.00015f) {
-                                // Some browser / spatial / hardware-offloaded sessions report sPeak == 0.0f
-                                // while the endpoint meter itself clearly reports audible playback.
-                                if (!devId.empty()) {
-                                    if (s_epMeterWorkingDevices.size() > 256) s_epMeterWorkingDevices.clear();
-                                    s_epMeterWorkingDevices.insert(devId);
-                                }
-                                found = true;
-                            } else if (!hasEpMeter || epMeterChannels == 0 || !hasSessionPeak ||
-                                       devId.empty() ||
-                                       (s_sessionMeterWorkingKeys.find(sessionKey) == s_sessionMeterWorkingKeys.end() &&
-                                        s_epMeterWorkingDevices.find(devId) == s_epMeterWorkingDevices.end())) {
-                                // Metering has never reported non-zero peaks for this session/endpoint
-                                // (e.g. Win11 BT A2DP, hardware offload, or exclusive mode): trust active session.
-                                found = true;
-                            } else if (isKnownMediaOrBrowserProcess(procName) && hasEpMeter && epPeak > 0.00005f) {
-                                found = true;
-                            }
+                            // An active session can keep submitting silence indefinitely.
+                            found = sessionAudible || endpointAudible;
                         }
                     }
                     ctrl->Release();
@@ -2514,6 +2425,7 @@ enum CtrlId : int {
     ID_CHK_DRAG_ANIM,
     ID_CHK_ANGER,
     ID_CHK_PET,
+    ID_CHK_ALWAYS_HUNT,
     ID_CHK_BADGES,
     ID_CHK_MOUSE_BADGES,
     ID_CHK_LEGENDS,
@@ -2689,6 +2601,7 @@ void rebuildCombosAndSync(AppState& app) {
     setChk(ID_CHK_DRAG_ANIM, app.settings.enableDragAnimation);
     setChk(ID_CHK_ANGER, app.settings.enableAnger);
     setChk(ID_CHK_PET, app.settings.petInteraction);
+    setChk(ID_CHK_ALWAYS_HUNT, app.settings.alwaysHunt);
     setChk(ID_CHK_BADGES, app.settings.showKeyBadges);
     setChk(ID_CHK_MOUSE_BADGES, app.settings.showMouseBadges);
     setChk(ID_CHK_LEGENDS, app.settings.showKeyLegends);
@@ -3196,6 +3109,11 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         app->settings.petInteraction = isChk(id);
                         app->settings.saveToRegistry();
                         break;
+                    case ID_CHK_ALWAYS_HUNT:
+                        app->settings.alwaysHunt = isChk(id);
+                        app->settings.saveToRegistry();
+                        app->forceRedraw = true;
+                        break;
                     case ID_CHK_BADGES:
                         app->settings.showKeyBadges = isChk(id);
                         app->settings.saveToRegistry();
@@ -3476,6 +3394,9 @@ void showSettingsWindow(AppState& app) {
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u81EA\u52A8\u68C0\u6D4B", L"Auto-Detect", L"Автоопределение"));
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u6570\u4F4D\u677F", L"Always Show Tablet", L"Всегда показывать планшет"));
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u9F20\u6807", L"Always Show Mouse", L"Всегда показывать мышь"));
+        y += dy;
+        addTabCtrl(1, L"BUTTON", tr(L"始终保持狩猎姿态", L"Always Stay in Hunting Pose", L"Всегда в охотничьей позе"),
+                   BS_AUTOCHECKBOX | WS_TABSTOP, xL, y, 220, 22, ID_CHK_ALWAYS_HUNT);
     }
 
     // --- Tab 2: System ---
@@ -4579,7 +4500,7 @@ void tickAndRender(AppState& app) {
     curPose.sparkleCount = (int)app.physics.sparkles.size();
     curPose.music100 = (int)std::lround(app.physics.musicIntensity * 100.0f);
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
-    curPose.marquee20 = app.settings.keyboardMarquee ? (int)std::lround(app.physics.marqueePhase * 20.0f) : 0;
+    curPose.marquee20 = app.settings.showsKeyboardMarquee() ? (int)std::lround(app.physics.marqueePhase * 20.0f) : 0;
 
     if (!app.forceRedraw && curPose == app.lastRenderedPose) {
         return;
@@ -5402,6 +5323,25 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
+        if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {
+            RECT frame = {};
+            POINT cursor = {};
+            if (GetWindowRect(app.hwnd, &frame) && GetCursorPos(&cursor)) {
+                const float width = static_cast<float>(frame.right - frame.left);
+                const float height = static_cast<float>(frame.bottom - frame.top);
+                const bool onOverlay = WindowFromPoint(cursor) == app.hwnd;
+                // WM_LBUTTONDOWN handles the edit overlay's own border and drag controls.
+                const bool inside = onOverlay && (btn == 0 || (width > 0 && height > 0 &&
+                    CatRenderer::hitTestEditOverlay({
+                        (cursor.x - frame.left) / width * CatPhysics::CanvasWidth,
+                        (cursor.y - frame.top) / height * CatPhysics::CanvasHeight
+                    }) >= 0));
+                if (!inside) {
+                    app.settings.isEditMode = false;
+                    app.forceRedraw = true;
+                }
+            }
+        }
         app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle);
     };
 

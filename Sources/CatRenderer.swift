@@ -284,7 +284,7 @@ enum CatRenderer {
             drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
         }
         drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme,
-                     showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.keyboardMarquee)
+                     showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
         ctx.restoreGState()
     }
 
@@ -379,7 +379,7 @@ enum CatRenderer {
                 eyeTheme: settings.eyeTheme,
                 showLegends: settings.showKeyLegends,
                 flipped: flipped,
-                marquee: settings.keyboardMarquee
+                marquee: settings.showsKeyboardMarquee
             )
             drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme, flipped: flipped)
             if !physics.floatingKeycaps.isEmpty {
@@ -400,7 +400,7 @@ enum CatRenderer {
                 kbSkin: kbSkin,
                 eyeTheme: settings.eyeTheme,
                 flipped: flipped,
-                marquee: settings.keyboardMarquee
+                marquee: settings.showsKeyboardMarquee
             )
             if !physics.floatingKeycaps.isEmpty {
                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
@@ -422,7 +422,7 @@ enum CatRenderer {
             drawNativeScruffDragCat(in: ctx, physics: physics, skin: skin, eyeTheme: settings.eyeTheme, lift: scruff,
                                     kbSkin: kbSkin, keyboardTheme: settings.keyboardTheme,
                                     showKeyLegends: settings.showKeyLegends, flipped: flipped,
-                                    keyboardMarquee: settings.keyboardMarquee,
+                                    keyboardMarquee: settings.showsKeyboardMarquee,
                                     overrideSkinIris: settings.overrideSkinIris)
             if !physics.floatingKeycaps.isEmpty {
                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
@@ -449,7 +449,7 @@ enum CatRenderer {
         }
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.keyboardMarquee)
+        drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
 
         drawStandardCatAndEffects(in: ctx, physics: physics, skin: skin,
                                   eyeTheme: settings.eyeTheme, keyboardTheme: settings.keyboardTheme,
@@ -8636,7 +8636,7 @@ enum CatRenderer {
         keyboardTheme: KeyboardTheme = CatSettings.shared.keyboardTheme,
         showKeyLegends: Bool = CatSettings.shared.showKeyLegends,
         flipped: Bool = CatSettings.shared.flipHorizontal,
-        keyboardMarquee: Bool = CatSettings.shared.keyboardMarquee,
+        keyboardMarquee: Bool = CatSettings.shared.showsKeyboardMarquee,
         overrideSkinIris: Bool = false
     ) {
         let carry = smoothstep(0.0, 0.90, lift)
