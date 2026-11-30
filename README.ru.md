@@ -169,6 +169,12 @@ cmake -B build && cmake --build build --config Release
 
 ---
 
+## 🔏 Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Что подписывается, роли команды и политика конфиденциальности описаны в [Code signing policy](docs/CODE_SIGNING_POLICY.md).
+
+---
+
 ## 🤝 Участие в проекте
 
 - **Скины и клавиатуры**: откройте PR в [KuroCat-Workshop](https://github.com/chanke17/KuroCat-Workshop), чтобы опубликовать свои `.kurocat` или `.kurokb` в галерее сообщества.
