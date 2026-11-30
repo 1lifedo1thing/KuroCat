@@ -171,6 +171,12 @@ cmake -B build && cmake --build build --config Release
 
 ---
 
+## 🔏 代码签名政策（Code signing policy）
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).（由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发。）签名范围、团队角色与隐私政策见 [代码签名政策](docs/CODE_SIGNING_POLICY.md#代码签名政策)。
+
+---
+
 ## 🤝 参与贡献
 
 - **投稿皮肤 / 键盘**：前往 [KuroCat-Workshop](https://github.com/chanke17/KuroCat-Workshop) 提交 PR，即可上线到 [皮肤广场](https://workshop.kurocat.cc/) 供所有玩家一键下载。
