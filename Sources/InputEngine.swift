@@ -517,12 +517,10 @@ final class InputEngine {
             DispatchQueue.main.async { engine.refreshPointerDevices() }
         }, context)
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        if IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess {
-            pointerHIDManager = manager
-            refreshPointerDevices()
-        } else {
-            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        }
+        // Deliberately no IOHIDManagerOpen: it fails with kIOReturnNotPermitted until Input Monitoring is
+        // granted, while device matching (all this monitor needs) works without it.
+        pointerHIDManager = manager
+        refreshPointerDevices()
     }
 
     private func stopPointerHardwareMonitor() {
