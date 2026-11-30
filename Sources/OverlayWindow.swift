@@ -45,8 +45,6 @@ private struct RenderedPose {
     let mousePressRight: CGFloat
     let mousePressMiddle: CGFloat
     let trackpadActive: Bool
-    let trackpadScrollEnergy: CGFloat
-    let trackpadScrollPhase: CGFloat
     let pawOnMouse: Bool
     let hindFoot: CGPoint
     let hindFootActive: CGFloat
@@ -148,8 +146,6 @@ private struct RenderedPose {
         mousePressRight = physics.mousePressRight.value
         mousePressMiddle = physics.mousePressMiddle.value
         trackpadActive = physics.isTrackpadActive
-        trackpadScrollEnergy = physics.trackpadScrollEnergy
-        trackpadScrollPhase = physics.trackpadScrollPhase
         pawOnMouse = physics.leftPawOnMouse
         hindFoot = physics.hindFoot.point
         hindFootActive = physics.hindFootActive.value
@@ -236,9 +232,7 @@ private struct RenderedPose {
             || abs(toastProgress - previous.toastProgress) > 0.004
             || showPermissionPill != previous.showPermissionPill
             || permissionPillText != previous.permissionPillText
-            || trackpadActive != previous.trackpadActive
-            || abs(trackpadScrollEnergy - previous.trackpadScrollEnergy) > 0.02
-            || abs(trackpadScrollPhase - previous.trackpadScrollPhase) > 0.004 {
+            || trackpadActive != previous.trackpadActive {
             return true
         }
         let scale = max(appearance.foreground.size.width / CatPhysics.canvasSize.width,

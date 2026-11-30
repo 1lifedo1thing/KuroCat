@@ -63,12 +63,10 @@ final class InputEngine {
     private var lastRegularMouseEventTime: CFTimeInterval = 0
     private var tabletHIDManager: IOHIDManager?
 
-    // Trackpad / mouse presence (drives the trackpad that can replace the mouse) + scroll streak
+    // Trackpad / mouse presence (drives the trackpad that can replace the mouse)
     private(set) var isTrackpadPresent = false
     private(set) var isStandaloneMousePresent = false
     private var pointerHIDManager: IOHIDManager?
-    private var scrollAccumX: CGFloat = 0
-    private var scrollAccumY: CGFloat = 0
 
     var isTabletConnected: Bool {
         if !tabletHardwareDevices.isEmpty { return true }
@@ -486,14 +484,6 @@ final class InputEngine {
     /// Auto mode shows the trackpad while a trackpad exists and no standalone mouse is plugged in.
     var isTrackpadConnected: Bool { isTrackpadPresent && !isStandaloneMousePresent }
 
-    /// Scroll accumulated since the last frame; the sign follows on-screen content movement.
-    func consumeScrollDelta() -> CGVector {
-        let delta = CGVector(dx: scrollAccumX, dy: scrollAccumY)
-        scrollAccumX = 0
-        scrollAccumY = 0
-        return delta
-    }
-
     private func startPointerHardwareMonitor() {
         guard pointerHIDManager == nil else { return }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -874,9 +864,6 @@ final class InputEngine {
             updateMouseButton(2, isDown: false)
         case .scrollWheel:
             lastMouseMoveTime = CACurrentMediaTime()
-            // Fixed-point deltas carry sub-line precision, which is what a two-finger trackpad scroll produces
-            scrollAccumX += CGFloat(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2))
-            scrollAccumY += CGFloat(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
         default:
             break
         }

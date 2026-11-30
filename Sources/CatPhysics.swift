@@ -666,9 +666,6 @@ final class CatPhysics {
     private(set) var isTrackpadActive = false
     /// Where the pointer is on the glass: the touch point the paw follows.
     var trackpadNib = Spring2D(CGPoint(x: 55, y: 262))
-    var trackpadScrollVec = CGVector(dx: 0, dy: 0)   // smoothed scroll direction; sign follows on-screen content
-    var trackpadScrollEnergy: CGFloat = 0            // 0…1, fades out after the last scroll event
-    var trackpadScrollPhase: CGFloat = 0             // 0…1 travel of the streak bands
     private(set) var scruffStartedHoldingPen = false
     private(set) var scruffPenStartNib = CGPoint(x: 60, y: 261)
     private(set) var scruffPenStartAngle: CGFloat = -2.45
@@ -1432,7 +1429,6 @@ final class CatPhysics {
         // Trackpad mode: the pointer device becomes a trackpad while the keyboard stays (a tablet wins over it)
         let pMode = CatSettings.shared.trackpadMode
         isTrackpadActive = !isTabletActive && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
-        let scroll = engine.consumeScrollDelta()
         if isTrackpadActive {
             // The touch point mirrors where the pointer is on screen, so the paw tracks the user's finger
             let screenFrame = engine.screenFrame(containing: curMouseLoc)
@@ -1441,17 +1437,6 @@ final class CatPhysics {
             let ny = max(0, min(1, 1.0 - (curMouseLoc.y - screenFrame.minY) / max(1, screenFrame.height)))
             trackpadNib.target = CatPhysics.trackpadQuadPoint(u: 0.12 + mappedNx * 0.76, v: 0.14 + ny * 0.72)
             trackpadNib.step(dt: dt, stiffness: 220, damping: 24)
-        }
-        if isTrackpadActive && abs(scroll.dx) + abs(scroll.dy) > 0.001 {
-            trackpadScrollVec = CGVector(dx: trackpadScrollVec.dx * 0.4 + scroll.dx * 0.6,
-                                         dy: trackpadScrollVec.dy * 0.4 + scroll.dy * 0.6)
-            trackpadScrollEnergy = max(trackpadScrollEnergy, min(1, (abs(scroll.dx) + abs(scroll.dy)) / 2))
-        }
-        trackpadScrollEnergy = max(0, trackpadScrollEnergy - dt * 2.2)
-        if trackpadScrollEnergy > 0 {
-            let along = abs(trackpadScrollVec.dy) >= abs(trackpadScrollVec.dx) ? trackpadScrollVec.dy : trackpadScrollVec.dx
-            trackpadScrollPhase = (trackpadScrollPhase + dt * 1.5 * (along >= 0 ? 1 : -1)).truncatingRemainder(dividingBy: 1)
-            if trackpadScrollPhase < 0 { trackpadScrollPhase += 1 }
         }
 
         let isDouniTyping = activeSkin.typingStyle == .douni

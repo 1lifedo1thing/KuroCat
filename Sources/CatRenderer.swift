@@ -302,7 +302,7 @@ enum CatRenderer {
                 drawParkedStylus(in: ctx, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
             }
         } else if physics.isTrackpadActive {
-            drawTrackpad(in: ctx, physics: physics, kbSkin: kbSkin)
+            drawTrackpad(in: ctx, kbSkin: kbSkin)
         } else {
             drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
         }
@@ -468,7 +468,7 @@ enum CatRenderer {
                     drawParkedStylus(in: ctx, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
                 }
             } else if physics.isTrackpadActive {
-                drawTrackpad(in: ctx, physics: physics, kbSkin: kbSkin)
+                drawTrackpad(in: ctx, kbSkin: kbSkin)
             } else {
                 drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
             }
@@ -1217,7 +1217,8 @@ enum CatRenderer {
     }
     private static var cachedTrackpad: (key: TrackpadCacheKey, bitmap: KeyboardBitmap, glass: CGPath)?
 
-    /// Shadow, aluminium wedge, rim and glass are identical every frame, so they are cached per (skin, scale).
+    /// Shadow, aluminium side and glass are identical every frame, so they are cached per (skin, scale).
+    /// Like the real Magic Trackpad: one sheet of white glass covering the whole top, metal only on the side.
     private static func trackpadBase(kbSkin: KeyboardSkinSpec, scale: CGSize) -> (bitmap: KeyboardBitmap, glass: CGPath)? {
         let key = TrackpadCacheKey(kbSkin: kbSkin, scale: scale)
         if let cached = cachedTrackpad, cached.key == key { return (cached.bitmap, cached.glass) }
@@ -1225,121 +1226,45 @@ enum CatRenderer {
         let tr = CatPhysics.trackpadQuadPoint(u: 1, v: 0)
         let br = CatPhysics.trackpadQuadPoint(u: 1, v: 1)
         let bl = CatPhysics.trackpadQuadPoint(u: 0, v: 1)
-        let depth: CGFloat = 4.0
+        let depth: CGFloat = 3.4
         func dropped(_ p: CGPoint, _ dy: CGFloat) -> CGPoint { CGPoint(x: p.x, y: p.y + dy) }
-        let top = roundedQuadPath(tl: tl, tr: tr, br: br, bl: bl, radius: 4.5)
-        let lower = roundedQuadPath(tl: dropped(tl, depth), tr: dropped(tr, depth),
-                                    br: dropped(br, depth), bl: dropped(bl, depth), radius: 5.0)
+        let glass = roundedQuadPath(tl: tl, tr: tr, br: br, bl: bl, radius: 4.5)
+        let side = roundedQuadPath(tl: dropped(tl, depth), tr: dropped(tr, depth),
+                                   br: dropped(br, depth), bl: dropped(bl, depth), radius: 5.0)
         let shadow = roundedQuadPath(tl: dropped(tl, depth + 2), tr: dropped(tr, depth + 2),
                                      br: dropped(br, depth + 2.6), bl: dropped(bl, depth + 2.6), radius: 5.5)
-        let glass = roundedQuadPath(tl: CatPhysics.trackpadQuadPoint(u: 0.07, v: 0.12),
-                                    tr: CatPhysics.trackpadQuadPoint(u: 0.93, v: 0.12),
-                                    br: CatPhysics.trackpadQuadPoint(u: 0.93, v: 0.88),
-                                    bl: CatPhysics.trackpadQuadPoint(u: 0.07, v: 0.88), radius: 3.0)
-        let bounds = shadow.boundingBoxOfPath.union(top.boundingBoxOfPath).insetBy(dx: -4, dy: -4)
-        let rim = kbSkin.mouseBorder.ns
-        let wedge = blendColor(rim, .white, t: 0.22)
+        let bounds = shadow.boundingBoxOfPath.union(glass.boundingBoxOfPath).insetBy(dx: -4, dy: -4)
         // Light pads get white glass so they stand out; dark skins keep their own glass colour
         let glassColor = kbSkin.mouseBody.luminance >= 0.45
             ? blendColor(kbSkin.mouseBody.ns, .white, t: 0.6)
             : kbSkin.mouseBody.ns
-        let seam = blendColor(rim, .black, t: 0.35)
-        let outline = NSColor(calibratedWhite: 1, alpha: 0.55)
+        let sideColor = blendColor(kbSkin.mouseBorder.ns, .white, t: 0.2)
+        // Hairline so the white glass still reads on a white desktop
+        let edge = blendColor(kbSkin.mouseBorder.ns, .white, t: 0.35).withAlphaComponent(0.55)
         let shadowColor = NSColor(calibratedWhite: 0, alpha: 0.22)
         guard let bitmap = KeyboardBitmap(bounds: bounds, scale: scale, draw: { tctx in
             tctx.setFillColor(shadowColor.cgColor)
             tctx.addPath(shadow)
             tctx.fillPath()
-            tctx.setFillColor(wedge.cgColor)
-            tctx.addPath(lower)
+            tctx.setFillColor(sideColor.cgColor)
+            tctx.addPath(side)
             tctx.fillPath()
-            tctx.setFillColor(rim.cgColor)
-            tctx.addPath(top)
-            tctx.fillPath()
-            tctx.setStrokeColor(outline.cgColor)
-            tctx.setLineWidth(1.1)
-            tctx.addPath(top)
-            tctx.strokePath()
             tctx.setFillColor(glassColor.cgColor)
             tctx.addPath(glass)
             tctx.fillPath()
-            tctx.setStrokeColor(seam.cgColor)
-            tctx.setLineWidth(1.0)
+            tctx.setStrokeColor(edge.cgColor)
+            tctx.setLineWidth(0.7)
             tctx.addPath(glass)
-            tctx.strokePath()
-            // Faint divider between the two click zones
-            tctx.setStrokeColor(seam.withAlphaComponent(0.30).cgColor)
-            tctx.setLineWidth(0.8)
-            tctx.move(to: CatPhysics.trackpadQuadPoint(u: 0.5, v: 0.12))
-            tctx.addLine(to: CatPhysics.trackpadQuadPoint(u: 0.5, v: 0.88))
             tctx.strokePath()
         }) else { return nil }
         cachedTrackpad = (key, bitmap, glass)
         return (bitmap, glass)
     }
 
-    /// The skin's wheel colour when it stands out from the glass, else a neutral blue.
-    private static func trackpadAccent(kbSkin: KeyboardSkinSpec) -> NSColor {
-        let wheel = kbSkin.wheel.ns.usingColorSpace(.deviceRGB) ?? kbSkin.wheel.ns
-        let body = kbSkin.mouseBody.ns.usingColorSpace(.deviceRGB) ?? kbSkin.mouseBody.ns
-        let distance = abs(wheel.redComponent - body.redComponent) + abs(wheel.greenComponent - body.greenComponent)
-            + abs(wheel.blueComponent - body.blueComponent)
-        return distance > 0.25 ? wheel : NSColor(calibratedRed: 0.30, green: 0.56, blue: 0.98, alpha: 1)
-    }
-
-    /// Takes the mouse's place beside the keyboard. The touch point mirrors the pointer, clicks light up
-    /// their half of the glass and scroll events send bands across it in the content's direction.
-    private static func drawTrackpad(in ctx: CGContext, physics: CatPhysics, kbSkin: KeyboardSkinSpec) {
-        guard let base = trackpadBase(kbSkin: kbSkin, scale: currentRasterScale(in: ctx)) else { return }
-        let pressLeft = physics.mousePressLeft.value
-        let pressRight = physics.mousePressRight.value
-        let pressMiddle = physics.mousePressMiddle.value
-        ctx.saveGState()
-        // The whole pad dips on a click, like the mouse it replaces
-        ctx.translateBy(x: 0, y: max(pressLeft, max(pressRight, pressMiddle)) * 1.2)
-        base.bitmap.draw(in: ctx)
-
-        let accent = trackpadAccent(kbSkin: kbSkin)
-        ctx.saveGState()
-        ctx.addPath(base.glass)
-        ctx.clip()
-
-        // Click zones: left / right half of the glass, or all of it for a middle click
-        func zone(_ u0: CGFloat, _ u1: CGFloat, _ strength: CGFloat) {
-            guard strength > 0.004 else { return }
-            let path = CGMutablePath()
-            path.move(to: CatPhysics.trackpadQuadPoint(u: u0, v: 0))
-            path.addLine(to: CatPhysics.trackpadQuadPoint(u: u1, v: 0))
-            path.addLine(to: CatPhysics.trackpadQuadPoint(u: u1, v: 1))
-            path.addLine(to: CatPhysics.trackpadQuadPoint(u: u0, v: 1))
-            path.closeSubpath()
-            ctx.setFillColor(accent.withAlphaComponent(0.40 * strength).cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
-        }
-        zone(0, 0.5, pressLeft)
-        zone(0.5, 1, pressRight)
-        zone(0, 1, pressMiddle)
-
-        let energy = physics.trackpadScrollEnergy
-        if energy > 0.01 {
-            let vertical = abs(physics.trackpadScrollVec.dy) >= abs(physics.trackpadScrollVec.dx)
-            ctx.setStrokeColor(accent.withAlphaComponent(0.45 * energy).cgColor)
-            ctx.setLineWidth(3.4)
-            ctx.setLineCap(.round)
-            for band in 0..<3 {
-                let t = (physics.trackpadScrollPhase + CGFloat(band) / 3).truncatingRemainder(dividingBy: 1)
-                ctx.move(to: CatPhysics.trackpadQuadPoint(u: vertical ? 0 : t, v: vertical ? t : 0))
-                ctx.addLine(to: CatPhysics.trackpadQuadPoint(u: vertical ? 1 : t, v: vertical ? t : 1))
-            }
-            ctx.strokePath()
-        }
-
-        if physics.leftPawOnMouse {
-            drawRadialGlow(in: ctx, center: physics.trackpadNib.point, radius: 11, color: accent.withAlphaComponent(0.40))
-        }
-        ctx.restoreGState()
-        ctx.restoreGState()
+    /// Takes the mouse's place beside the keyboard. Like a real trackpad it looks the same whatever the
+    /// user does with it: clicks and scrolls leave no mark on the glass.
+    private static func drawTrackpad(in ctx: CGContext, kbSkin: KeyboardSkinSpec) {
+        trackpadBase(kbSkin: kbSkin, scale: currentRasterScale(in: ctx))?.bitmap.draw(in: ctx)
     }
 
     // MARK: - Mini 2.5D Graphics Tablet & Stylus (数位板与触控笔)
@@ -10105,7 +10030,7 @@ enum CatRenderer {
             // Gripped at the middle of its back edge
             let padGrip = CatPhysics.trackpadQuadPoint(u: 0.5, v: 0)
             carryTransform(from: padGrip, to: worldPointerGrip, angle: -0.18 + pointerHandAngle + bodyPendulum) {
-                drawTrackpad(in: ctx, physics: physics, kbSkin: kbSkin)
+                drawTrackpad(in: ctx, kbSkin: kbSkin)
             }
         } else {
             let mouseGrip = CGPoint(x: CatPhysics.mouseBaseCenter.x + physics.mouseOffset.point.x,

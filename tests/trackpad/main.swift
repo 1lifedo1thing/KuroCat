@@ -1,4 +1,4 @@
-// Trackpad component render check: draws the pad in every interaction state without launching the app.
+// Trackpad component render check: draws the pad in several poses without launching the app.
 // Compile like scripts/check-skins.sh does (renderer copied with CatSettings → RenderSettings, CatPhysics
 // copied without `private(set) `), then run:  check <outputDir> [<cat.kurocat> <keyboard.kurokb>]
 import AppKit
@@ -83,44 +83,30 @@ precondition(backRight.x < 103, "Trackpad overlaps the keyboard")
 
 // The tilted pad covers roughly x 9…100, y 227…298 on the canvas.
 let padRect = CGRect(x: 8, y: 226, width: 94, height: 74)
-var frames: [String: [UInt8]] = [:]
+let wholeCanvas = CGRect(x: 0, y: 0, width: 360, height: 320)
 
 var p = pose(true)
-frames["idle"] = pixels(render(p)); save(render(p), "trackpad-idle.png")
+let idle = pixels(render(p)); save(render(p), "trackpad-idle.png")
 
+// A real trackpad shows nothing when clicked: the pad must stay pixel-identical.
 p = pose(true); p.mousePressLeft.value = 1
-frames["click-left"] = pixels(render(p)); save(render(p), "trackpad-click-left.png")
-p = pose(true); p.mousePressRight.value = 1
-frames["click-right"] = pixels(render(p)); save(render(p), "trackpad-click-right.png")
+precondition(changedPixels(idle, pixels(render(p)), in: padRect) == 0, "Left click changes the trackpad")
+p = pose(true); p.mousePressRight.value = 1; p.mousePressMiddle.value = 1
+precondition(changedPixels(idle, pixels(render(p)), in: padRect) == 0, "Right / middle click changes the trackpad")
 
-p = pose(true); p.trackpadScrollEnergy = 1; p.trackpadScrollVec = CGVector(dx: 0, dy: 3); p.trackpadScrollPhase = 0.33
-frames["scroll-down"] = pixels(render(p)); save(render(p), "trackpad-scroll-down.png")
-p = pose(true); p.trackpadScrollEnergy = 1; p.trackpadScrollVec = CGVector(dx: 0, dy: -3); p.trackpadScrollPhase = 0.66
-save(render(p), "trackpad-scroll-up.png")
-p = pose(true); p.trackpadScrollEnergy = 1; p.trackpadScrollVec = CGVector(dx: 3, dy: 0); p.trackpadScrollPhase = 0.15
-frames["scroll-right"] = pixels(render(p)); save(render(p), "trackpad-scroll-right.png")
-
-// Follow mode: the touch point (and the paw with it) moves to where the pointer is on the glass.
+// The paw follows the pointer's position on the glass.
 let nearLeft = CatPhysics.trackpadQuadPoint(u: 0.2, v: 0.75)
 let nearRight = CatPhysics.trackpadQuadPoint(u: 0.8, v: 0.25)
-frames["touch-left"] = pixels(render(pose(true, touch: nearLeft))); save(render(pose(true, touch: nearLeft)), "trackpad-touch-left.png")
-frames["touch-right"] = pixels(render(pose(true, touch: nearRight))); save(render(pose(true, touch: nearRight)), "trackpad-touch-right.png")
+let touchLeft = pixels(render(pose(true, touch: nearLeft))); save(render(pose(true, touch: nearLeft)), "trackpad-touch-left.png")
+let touchRight = pixels(render(pose(true, touch: nearRight))); save(render(pose(true, touch: nearRight)), "trackpad-touch-right.png")
+precondition(changedPixels(touchLeft, touchRight, in: padRect) > 300, "Paw does not follow the touch point")
 
 // Scruff carry: the left paw brings the pad along with the keyboard.
 p = pose(true); p.scruffDrag.value = 1; p.scruffSwing.value = 0.25
-frames["lift"] = pixels(render(p)); save(render(p), "trackpad-lift.png")
+precondition(changedPixels(idle, pixels(render(p)), in: wholeCanvas) > 20000, "Lift pose did not change")
+save(render(p), "trackpad-lift.png")
 
-p = pose(false)
-frames["mouse"] = pixels(render(p)); save(render(p), "mouse-reference.png")
-
-func opaque(_ px: [UInt8]) -> Int { px.filter { $0 != 0 }.count }
-precondition(opaque(frames["idle"]!) > 10000, "Empty trackpad render")
-precondition(changedPixels(frames["idle"]!, frames["mouse"]!, in: padRect) > 400, "Trackpad did not replace the mouse")
-precondition(changedPixels(frames["idle"]!, frames["click-left"]!, in: padRect) > 400, "Left click shows no highlight")
-precondition(changedPixels(frames["idle"]!, frames["click-right"]!, in: padRect) > 400, "Right click shows no highlight")
-precondition(changedPixels(frames["click-left"]!, frames["click-right"]!, in: padRect) > 400, "Left and right click look the same")
-precondition(changedPixels(frames["idle"]!, frames["scroll-down"]!, in: padRect) > 300, "Scroll shows no streak")
-precondition(changedPixels(frames["idle"]!, frames["scroll-right"]!, in: padRect) > 300, "Horizontal scroll shows no streak")
-precondition(changedPixels(frames["touch-left"]!, frames["touch-right"]!, in: padRect) > 300, "Touch point does not follow the pointer")
-precondition(changedPixels(frames["idle"]!, frames["lift"]!, in: CGRect(x: 0, y: 0, width: 360, height: 320)) > 20000, "Lift pose did not change")
-print("PASS: trackpad renders tilted in idle / click / scroll / touch / lift states and replaces the mouse; wrote 11 frames to \(output.path)")
+let mouse = pixels(render(pose(false))); save(render(pose(false)), "mouse-reference.png")
+precondition(mouse.filter { $0 != 0 }.count > 10000, "Empty render")
+precondition(changedPixels(idle, mouse, in: padRect) > 400, "Trackpad did not replace the mouse")
+print("PASS: trackpad replaces the mouse, never changes on clicks, follows the pointer and is carried when lifted; wrote 5 frames to \(output.path)")
