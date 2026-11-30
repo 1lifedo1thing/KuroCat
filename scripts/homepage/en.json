@@ -54,7 +54,7 @@
   "s3_d": "Stroke its head and it squints, folds its ears and sparkles. Press and drag to lift it by the scruff: the body stretches into a long cat while paws and tail swing with 2D inertia.",
   "s3_m": "New in v1.4.4: front-facing long-cat drag, and dragging can be turned off",
   "s4_t": "Ignore it and it curls up to sleep.",
-  "s4_d": "Left alone for a while, it yawns, curls into a ball and puffs out a few z’s. Once asleep it drops its frame rate to save power.",
+  "s4_d": "Left alone for a while, it curls into a ball and puffs out a few z’s. Once asleep it drops its frame rate to save power.",
   "s4_m": "Adaptive 30 / 20 / 10 fps, with an optional 60 fps mode",
   "s5_t": "When you go live, it is your co-host.",
   "s5_d": "Turn on OBS transparent window capture or the #00FF00 green-screen mode with one click and add it to OBS, Douyin Live Companion or Bilibili Live. Fullscreen auto-hide pauses while you stream, so the cat never vanishes mid-show.",
@@ -216,6 +216,31 @@
         "Alt",
         "Win"
       ]
-    }
-  }
+    },
+    "mode_gamepad_d": "Xbox, PlayStation and Switch layouts; every press pops up a badge",
+    "mode_tablet_d": "A tablet pen switches it to a pen grip automatically",
+    "mode_music_d": "Headphones go on by themselves while music plays, notes drift to the beat"
+  },
+  "hero_h_a": "Not just",
+  "hero_h_b": "a desktop pet.",
+  "hero_promise": "sits on your keyboard: you type, it taps; you shake the mouse, its eyes go round.",
+  "free": "Free",
+  "keys_hint": "just start typing",
+  "handle_aria": "Drag sideways to turn the cat's head",
+  "prev_aria": "Previous skin",
+  "next_aria": "Next skin",
+  "os_aria": "Choose your system",
+  "ribbon": "tap a key, get a meow · KuroCat · ",
+  "wall_sub": "{n} skins, official and community-made, all on one wall. Pick one and take it home from the Skin Workshop.",
+  "wall_official": "Official",
+  "wall_alt": "{t} skin preview",
+  "modes_h": "Gamepad, pen or headphones, it plays along.",
+  "modes_d": "Plug in a gamepad and it grips the pad and presses along with you. Pick up a tablet pen and it draws beside you. Play music and it slips on headphones and nods to the beat.",
+  "modes_aria": "Switch how the cat plays",
+  "mode_gamepad": "Gamepad",
+  "mode_tablet": "Tablet",
+  "mode_music": "Headphones",
+  "mode_gamepad_d": "Xbox, PlayStation and Switch layouts; every press pops up a badge",
+  "mode_tablet_d": "A tablet pen switches it to a pen grip automatically",
+  "mode_music_d": "Headphones go on by themselves while music plays, notes drift to the beat"
 }
