@@ -647,6 +647,8 @@ final class CatPhysics {
     var tabletTrail: [TabletStrokePoint] = []
 
     // Trackpad (replaces the mouse while a trackpad is in use; the keyboard stays)
+    /// u = 0…1 across the pad, v = 0…1 from its back edge to its front edge. The whole pad is
+    /// tilted clockwise so it sits angled the way the mouse did.
     static func trackpadQuadPoint(u: CGFloat, v: CGFloat) -> CGPoint {
         let tl = CGPoint(x: 19, y: 236), tr = CGPoint(x: 96, y: 241)
         let bl = CGPoint(x: 13, y: 283), br = CGPoint(x: 92, y: 289)
@@ -654,9 +656,16 @@ final class CatPhysics {
         let topY = tl.y + (tr.y - tl.y) * u
         let botX = bl.x + (br.x - bl.x) * u
         let botY = bl.y + (br.y - bl.y) * u
-        return CGPoint(x: topX + (botX - topX) * v, y: topY + (botY - topY) * v)
+        let p = CGPoint(x: topX + (botX - topX) * v, y: topY + (botY - topY) * v)
+        let center = CGPoint(x: (tl.x + tr.x + bl.x + br.x) / 4, y: (tl.y + tr.y + bl.y + br.y) / 4)
+        let dx = p.x - center.x, dy = p.y - center.y
+        let tilt = 15 * CGFloat.pi / 180
+        return CGPoint(x: center.x + dx * cos(tilt) - dy * sin(tilt),
+                       y: center.y + dx * sin(tilt) + dy * cos(tilt))
     }
     private(set) var isTrackpadActive = false
+    /// Where the pointer is on the glass: the touch point the paw follows.
+    var trackpadNib = Spring2D(CGPoint(x: 55, y: 262))
     var trackpadScrollVec = CGVector(dx: 0, dy: 0)   // smoothed scroll direction; sign follows on-screen content
     var trackpadScrollEnergy: CGFloat = 0            // 0…1, fades out after the last scroll event
     var trackpadScrollPhase: CGFloat = 0             // 0…1 travel of the streak bands
@@ -1424,6 +1433,15 @@ final class CatPhysics {
         let pMode = CatSettings.shared.trackpadMode
         isTrackpadActive = !isTabletActive && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
         let scroll = engine.consumeScrollDelta()
+        if isTrackpadActive {
+            // The touch point mirrors where the pointer is on screen, so the paw tracks the user's finger
+            let screenFrame = engine.screenFrame(containing: curMouseLoc)
+            let nx = max(0, min(1, (curMouseLoc.x - screenFrame.minX) / max(1, screenFrame.width)))
+            let mappedNx = flipped ? (1.0 - nx) : nx
+            let ny = max(0, min(1, 1.0 - (curMouseLoc.y - screenFrame.minY) / max(1, screenFrame.height)))
+            trackpadNib.target = CatPhysics.trackpadQuadPoint(u: 0.12 + mappedNx * 0.76, v: 0.14 + ny * 0.72)
+            trackpadNib.step(dt: dt, stiffness: 220, damping: 24)
+        }
         if isTrackpadActive && abs(scroll.dx) + abs(scroll.dy) > 0.001 {
             trackpadScrollVec = CGVector(dx: trackpadScrollVec.dx * 0.4 + scroll.dx * 0.6,
                                          dy: trackpadScrollVec.dy * 0.4 + scroll.dy * 0.6)
@@ -1535,6 +1553,8 @@ final class CatPhysics {
                         if tabletTrail.count > 28 { tabletTrail.removeFirst() }
                     }
                 }
+            } else if isTrackpadActive {
+                leftPaw.target = CGPoint(x: trackpadNib.point.x + 2, y: trackpadNib.point.y - 3)
             } else {
                 leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
             }

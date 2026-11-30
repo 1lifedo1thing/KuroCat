@@ -37,11 +37,12 @@ if arguments.count > 3, let data = try? Data(contentsOf: URL(fileURLWithPath: ar
     RenderSettings.shared.keyboardSkin = try? KeyboardSkinSpec.parse(data)
 }
 
-/// Left paw resting on the pointer device, right paw typing — the everyday desk pose.
-func pose(_ trackpad: Bool) -> CatPhysics {
+/// Desk pose with the left paw on the pad's touch point and the right paw typing.
+func pose(_ trackpad: Bool, touch: CGPoint = CGPoint(x: 55, y: 262)) -> CatPhysics {
     let p = CatPhysics()
     p.isTrackpadActive = trackpad
-    p.leftPaw.x.value = 80; p.leftPaw.y.value = 255; p.leftPawOnMouse = true
+    p.trackpadNib.x.value = touch.x; p.trackpadNib.y.value = touch.y
+    p.leftPaw.x.value = touch.x + 2; p.leftPaw.y.value = touch.y - 3; p.leftPawOnMouse = true
     p.rightPaw.x.value = 240; p.rightPaw.y.value = 268; p.rightPawTyping = true
     return p
 }
@@ -74,8 +75,14 @@ func changedPixels(_ a: [UInt8], _ b: [UInt8], in rect: CGRect) -> Int {
     return count
 }
 
-// The pad covers roughly x 13…96, y 236…293 on the canvas.
-let padRect = CGRect(x: 10, y: 233, width: 90, height: 64)
+// Geometry: the pad is tilted clockwise and stays clear of the keyboard's left edge (x ≥ 103).
+let backLeft = CatPhysics.trackpadQuadPoint(u: 0, v: 0)
+let backRight = CatPhysics.trackpadQuadPoint(u: 1, v: 0)
+precondition(backRight.y - backLeft.y > 20, "Trackpad is not tilted clockwise")
+precondition(backRight.x < 103, "Trackpad overlaps the keyboard")
+
+// The tilted pad covers roughly x 9…100, y 227…298 on the canvas.
+let padRect = CGRect(x: 8, y: 226, width: 94, height: 74)
 var frames: [String: [UInt8]] = [:]
 
 var p = pose(true)
@@ -93,6 +100,12 @@ save(render(p), "trackpad-scroll-up.png")
 p = pose(true); p.trackpadScrollEnergy = 1; p.trackpadScrollVec = CGVector(dx: 3, dy: 0); p.trackpadScrollPhase = 0.15
 frames["scroll-right"] = pixels(render(p)); save(render(p), "trackpad-scroll-right.png")
 
+// Follow mode: the touch point (and the paw with it) moves to where the pointer is on the glass.
+let nearLeft = CatPhysics.trackpadQuadPoint(u: 0.2, v: 0.75)
+let nearRight = CatPhysics.trackpadQuadPoint(u: 0.8, v: 0.25)
+frames["touch-left"] = pixels(render(pose(true, touch: nearLeft))); save(render(pose(true, touch: nearLeft)), "trackpad-touch-left.png")
+frames["touch-right"] = pixels(render(pose(true, touch: nearRight))); save(render(pose(true, touch: nearRight)), "trackpad-touch-right.png")
+
 // Scruff carry: the left paw brings the pad along with the keyboard.
 p = pose(true); p.scruffDrag.value = 1; p.scruffSwing.value = 0.25
 frames["lift"] = pixels(render(p)); save(render(p), "trackpad-lift.png")
@@ -105,7 +118,9 @@ precondition(opaque(frames["idle"]!) > 10000, "Empty trackpad render")
 precondition(changedPixels(frames["idle"]!, frames["mouse"]!, in: padRect) > 400, "Trackpad did not replace the mouse")
 precondition(changedPixels(frames["idle"]!, frames["click-left"]!, in: padRect) > 400, "Left click shows no highlight")
 precondition(changedPixels(frames["idle"]!, frames["click-right"]!, in: padRect) > 400, "Right click shows no highlight")
+precondition(changedPixels(frames["click-left"]!, frames["click-right"]!, in: padRect) > 400, "Left and right click look the same")
 precondition(changedPixels(frames["idle"]!, frames["scroll-down"]!, in: padRect) > 300, "Scroll shows no streak")
 precondition(changedPixels(frames["idle"]!, frames["scroll-right"]!, in: padRect) > 300, "Horizontal scroll shows no streak")
+precondition(changedPixels(frames["touch-left"]!, frames["touch-right"]!, in: padRect) > 300, "Touch point does not follow the pointer")
 precondition(changedPixels(frames["idle"]!, frames["lift"]!, in: CGRect(x: 0, y: 0, width: 360, height: 320)) > 20000, "Lift pose did not change")
-print("PASS: trackpad renders in idle / click / scroll / lift states and replaces the mouse; wrote 9 frames to \(output.path)")
+print("PASS: trackpad renders tilted in idle / click / scroll / touch / lift states and replaces the mouse; wrote 11 frames to \(output.path)")
