@@ -53,7 +53,7 @@ def asset_hash():
 
 
 def release_values(rel):
-    v = {"version": rel["version"], "tag": rel["tag"], "mirror": rel["mirror"], "build": asset_hash()}
+    v = {"version": rel["version"], "tag": rel["tag"], "date": rel["date"], "mirror": rel["mirror"], "build": asset_hash()}
     for short, key in ASSET_KEYS.items():
         a = rel["assets"][key]
         v[f"{short}_file"] = a["file"]
@@ -155,7 +155,7 @@ def jsonld(lang, d, v):
             "applicationCategory": "UtilitiesApplication",
             "operatingSystem": "macOS 11+, Windows 7 SP1, Windows 8, Windows 10, Windows 11, Linux, UnionTech UOS 20, Kylin V10",
             "softwareVersion": v["version"],
-            "dateModified": "2026-11-26",
+            "dateModified": v["date"],
             "fileSize": v["win_size"].replace(" ", ""),
             "license": "https://opensource.org/licenses/MIT",
             "isAccessibleForFree": True,
