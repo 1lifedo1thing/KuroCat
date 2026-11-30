@@ -44,6 +44,9 @@ private struct RenderedPose {
     let mousePressLeft: CGFloat
     let mousePressRight: CGFloat
     let mousePressMiddle: CGFloat
+    let trackpadActive: Bool
+    let trackpadScrollEnergy: CGFloat
+    let trackpadScrollPhase: CGFloat
     let pawOnMouse: Bool
     let hindFoot: CGPoint
     let hindFootActive: CGFloat
@@ -144,6 +147,9 @@ private struct RenderedPose {
         mousePressLeft = physics.mousePressLeft.value
         mousePressRight = physics.mousePressRight.value
         mousePressMiddle = physics.mousePressMiddle.value
+        trackpadActive = physics.isTrackpadActive
+        trackpadScrollEnergy = physics.trackpadScrollEnergy
+        trackpadScrollPhase = physics.trackpadScrollPhase
         pawOnMouse = physics.leftPawOnMouse
         hindFoot = physics.hindFoot.point
         hindFootActive = physics.hindFootActive.value
@@ -229,7 +235,10 @@ private struct RenderedPose {
             || toastActive != previous.toastActive
             || abs(toastProgress - previous.toastProgress) > 0.004
             || showPermissionPill != previous.showPermissionPill
-            || permissionPillText != previous.permissionPillText {
+            || permissionPillText != previous.permissionPillText
+            || trackpadActive != previous.trackpadActive
+            || abs(trackpadScrollEnergy - previous.trackpadScrollEnergy) > 0.02
+            || abs(trackpadScrollPhase - previous.trackpadScrollPhase) > 0.004 {
             return true
         }
         let scale = max(appearance.foreground.size.width / CatPhysics.canvasSize.width,
@@ -1551,6 +1560,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var kbPopup: NSPopUpButton?
     private var eyePopup: NSPopUpButton?
     private var tabletPopup: NSPopUpButton?
+    private var trackpadPopup: NSPopUpButton?
     private var typingLimbPopup: NSPopUpButton?
     private var obsPopup: NSPopUpButton?
     private var langSeg: NSSegmentedControl?
@@ -1615,7 +1625,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func clearControlRefs() {
         skinPopup = nil; skinsDirLabel = nil; resetSkinsDirBtn = nil
-        kbPopup = nil; eyePopup = nil; tabletPopup = nil; typingLimbPopup = nil
+        kbPopup = nil; eyePopup = nil; tabletPopup = nil; trackpadPopup = nil; typingLimbPopup = nil
         obsPopup = nil; langSeg = nil
         whiteOutlineSwitch = nil; flipSwitch = nil; angerSwitch = nil; dragAnimSwitch = nil
         badgesSwitch = nil; mouseBadgesSwitch = nil; legendsSwitch = nil; marqueeSwitch = nil
@@ -1898,7 +1908,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(makeBtn(tr("重置位置", "Reset", "Сбросить"), variant: .secondary, action: #selector(onTapResetPose), frame: NSRect(x: 386, y: r7 + 8, width: 78, height: 24)))
             }
         } else if activeTab == 1 {
-            addCard(rows: 12) { card, rh in
+            addCard(rows: 13) { card, rh in
                 card.addSubview(makeLabel(tr("拎起拖拽动画", "Scruff-Drag Lift Animation", "Анимация «за шкирку» при перетаскивании"), yPos: 3, width: 360))
                 let dragSw = makeSwitch(s.enableDragAnimation, action: #selector(onToggleDragAnim), yPos: 3)
                 card.addSubview(dragSw); dragAnimSwitch = dragSw
@@ -1981,7 +1991,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(tabP); tabletPopup = tabP
                 addRowDivider(card, yPos: r9 + rh)
 
-                let r10 = 3 + rh * 10
+                let tpRow = r9 + rh
+                card.addSubview(makeLabel(tr("触控板", "Trackpad", "Трекпад"), yPos: tpRow, width: 120))
+                let padP = NSPopUpButton(frame: NSRect(x: 144, y: tpRow + 8, width: 320, height: 24), pullsDown: false)
+                padP.addItems(withTitles: [
+                    tr("自动检测", "Auto-Detect", "Автоопределение"),
+                    tr("始终显示触控板", "Always Show Trackpad", "Всегда показывать трекпад"),
+                    tr("始终显示鼠标", "Always Show Mouse", "Всегда показывать мышь")
+                ])
+                padP.selectItem(at: max(0, min(2, s.trackpadMode)))
+                padP.target = self
+                padP.action = #selector(onTrackpadSelected)
+                card.addSubview(padP); trackpadPopup = padP
+                addRowDivider(card, yPos: tpRow + rh)
+
+                let r10 = tpRow + rh
                 card.addSubview(makeLabel(tr("始终保持狩猎姿态", "Always Stay in Hunting Pose", "Всегда в охотничьей позе"), yPos: r10, width: 360))
                 let huntSw = makeSwitch(s.alwaysHunt, action: #selector(onToggleAlwaysHunt), yPos: r10)
                 card.addSubview(huntSw); alwaysHuntSwitch = huntSw
@@ -2316,6 +2340,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func onTabletSelected() {
         guard let popup = tabletPopup else { return }
         CatSettings.shared.tabletMode = max(0, min(2, popup.indexOfSelectedItem))
+        onSettingsChanged?()
+    }
+
+    @objc private func onTrackpadSelected() {
+        guard let popup = trackpadPopup else { return }
+        CatSettings.shared.trackpadMode = max(0, min(2, popup.indexOfSelectedItem))
         onSettingsChanged?()
     }
 

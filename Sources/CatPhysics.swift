@@ -193,6 +193,10 @@ final class CatSettings {
     var tabletMode: Int {
         didSet { UserDefaults.standard.set(tabletMode, forKey: "KuroCat.TabletMode") }
     }
+    /// 0 = Auto (trackpad when a trackpad is present and no mouse is), 1 = Always show trackpad, 2 = Always show mouse
+    var trackpadMode: Int {
+        didSet { UserDefaults.standard.set(trackpadMode, forKey: "KuroCat.TrackpadMode") }
+    }
     var flipHorizontal: Bool {
         didSet { UserDefaults.standard.set(flipHorizontal, forKey: "KuroCat.FlipHorizontal") }
     }
@@ -318,6 +322,7 @@ final class CatSettings {
         suppressAutoUpdatePrompt = d.object(forKey: "KuroCat.SuppressAutoUpdatePrompt") as? Bool ?? false
         lastSeenChangelogVersion = d.string(forKey: "KuroCat.LastSeenChangelogVersion") ?? ""
         tabletMode = d.object(forKey: "KuroCat.TabletMode") as? Int ?? 0
+        trackpadMode = d.object(forKey: "KuroCat.TrackpadMode") as? Int ?? 0
         flipHorizontal = d.object(forKey: "KuroCat.FlipHorizontal") as? Bool ?? false
         rotationDeg = CGFloat(d.object(forKey: "KuroCat.RotationDeg") as? Double ?? 0.0)
         whiteOutline = d.object(forKey: "KuroCat.WhiteOutline") as? Bool ?? true
@@ -640,6 +645,21 @@ final class CatPhysics {
     var tabletPenPress = Spring1D(0)
     var tabletPenTilt = Spring1D(0)
     var tabletTrail: [TabletStrokePoint] = []
+
+    // Trackpad (replaces the mouse while a trackpad is in use; the keyboard stays)
+    static func trackpadQuadPoint(u: CGFloat, v: CGFloat) -> CGPoint {
+        let tl = CGPoint(x: 19, y: 236), tr = CGPoint(x: 96, y: 241)
+        let bl = CGPoint(x: 13, y: 283), br = CGPoint(x: 92, y: 289)
+        let topX = tl.x + (tr.x - tl.x) * u
+        let topY = tl.y + (tr.y - tl.y) * u
+        let botX = bl.x + (br.x - bl.x) * u
+        let botY = bl.y + (br.y - bl.y) * u
+        return CGPoint(x: topX + (botX - topX) * v, y: topY + (botY - topY) * v)
+    }
+    private(set) var isTrackpadActive = false
+    var trackpadScrollVec = CGVector(dx: 0, dy: 0)   // smoothed scroll direction; sign follows on-screen content
+    var trackpadScrollEnergy: CGFloat = 0            // 0…1, fades out after the last scroll event
+    var trackpadScrollPhase: CGFloat = 0             // 0…1 travel of the streak bands
     private(set) var scruffStartedHoldingPen = false
     private(set) var scruffPenStartNib = CGPoint(x: 60, y: 261)
     private(set) var scruffPenStartAngle: CGFloat = -2.45
@@ -1398,6 +1418,22 @@ final class CatPhysics {
         for i in stride(from: tabletTrail.count - 1, through: 0, by: -1) {
             tabletTrail[i].age += dt
             if tabletTrail[i].age >= 0.72 { tabletTrail.remove(at: i) }
+        }
+
+        // Trackpad mode: the pointer device becomes a trackpad while the keyboard stays (a tablet wins over it)
+        let pMode = CatSettings.shared.trackpadMode
+        isTrackpadActive = !isTabletActive && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
+        let scroll = engine.consumeScrollDelta()
+        if isTrackpadActive && abs(scroll.dx) + abs(scroll.dy) > 0.001 {
+            trackpadScrollVec = CGVector(dx: trackpadScrollVec.dx * 0.4 + scroll.dx * 0.6,
+                                         dy: trackpadScrollVec.dy * 0.4 + scroll.dy * 0.6)
+            trackpadScrollEnergy = max(trackpadScrollEnergy, min(1, (abs(scroll.dx) + abs(scroll.dy)) / 2))
+        }
+        trackpadScrollEnergy = max(0, trackpadScrollEnergy - dt * 2.2)
+        if trackpadScrollEnergy > 0 {
+            let along = abs(trackpadScrollVec.dy) >= abs(trackpadScrollVec.dx) ? trackpadScrollVec.dy : trackpadScrollVec.dx
+            trackpadScrollPhase = (trackpadScrollPhase + dt * 1.5 * (along >= 0 ? 1 : -1)).truncatingRemainder(dividingBy: 1)
+            if trackpadScrollPhase < 0 { trackpadScrollPhase += 1 }
         }
 
         let isDouniTyping = activeSkin.typingStyle == .douni

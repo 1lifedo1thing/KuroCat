@@ -63,6 +63,13 @@ final class InputEngine {
     private var lastRegularMouseEventTime: CFTimeInterval = 0
     private var tabletHIDManager: IOHIDManager?
 
+    // Trackpad / mouse presence (drives the trackpad that can replace the mouse) + scroll streak
+    private(set) var isTrackpadPresent = false
+    private(set) var isStandaloneMousePresent = false
+    private var pointerHIDManager: IOHIDManager?
+    private var scrollAccumX: CGFloat = 0
+    private var scrollAccumY: CGFloat = 0
+
     var isTabletConnected: Bool {
         if !tabletHardwareDevices.isEmpty { return true }
         guard lastTabletEventTime > 0 else { return false }
@@ -161,6 +168,7 @@ final class InputEngine {
     func start() {
         startLocalFallbackMonitor()
         startTabletHardwareMonitor()
+        startPointerHardwareMonitor()
         refreshPermissions()
         tryStartHID()
         tryStartEventTap()
@@ -252,6 +260,7 @@ final class InputEngine {
         workspaceObservers.removeAll()
         stopHID()
         stopTabletHardwareMonitor()
+        stopPointerHardwareMonitor()
         stopEventTap()
         if let m = localMonitor {
             NSEvent.removeMonitor(m)
@@ -470,6 +479,102 @@ final class InputEngine {
             tabletHIDManager = nil
         }
         tabletHardwareDevices.removeAll()
+    }
+
+    // MARK: - Trackpad & Mouse Detection (for the trackpad component)
+
+    /// Auto mode shows the trackpad while a trackpad exists and no standalone mouse is plugged in.
+    var isTrackpadConnected: Bool { isTrackpadPresent && !isStandaloneMousePresent }
+
+    /// Scroll accumulated since the last frame; the sign follows on-screen content movement.
+    func consumeScrollDelta() -> CGVector {
+        let delta = CGVector(dx: scrollAccumX, dy: scrollAccumY)
+        scrollAccumX = 0
+        scrollAccumY = 0
+        return delta
+    }
+
+    private func startPointerHardwareMonitor() {
+        guard pointerHIDManager == nil else { return }
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let matches: [[String: Any]] = [
+            [kIOHIDVendorIDKey as String: 0x004C],   // Apple over Bluetooth (Magic Trackpad)
+            [kIOHIDVendorIDKey as String: 0x05AC],   // Apple over USB
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Mouse],
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Keyboard],
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_KeyboardOrKeypad]
+        ]
+        IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, _, _, _ in
+            guard let ctx else { return }
+            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async { engine.refreshPointerDevices() }
+        }, context)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, _ in
+            guard let ctx else { return }
+            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async { engine.refreshPointerDevices() }
+        }, context)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        if IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess {
+            pointerHIDManager = manager
+            refreshPointerDevices()
+        } else {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        }
+    }
+
+    private func stopPointerHardwareMonitor() {
+        if let manager = pointerHIDManager {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+            pointerHIDManager = nil
+        }
+        isTrackpadPresent = false
+        isStandaloneMousePresent = false
+    }
+
+    /// Re-derives presence from the matched HID interfaces.
+    /// Interfaces of one physical device share a LocationID; a mouse-style interface only counts as a mouse
+    /// when that device has no keyboard interface (keyboards expose mouse collections for media keys).
+    private func refreshPointerDevices() {
+        guard let manager = pointerHIDManager,
+              let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else { return }
+        let keyboardSites = devices.filter { isKeyboardInterface($0) }.map { hidLocation($0) }
+        var padFound = false
+        var mouseFound = false
+        for device in devices {
+            if isTrackpadDevice(device) {
+                padFound = true
+            } else if hidUsagePage(device) == kHIDPage_GenericDesktop, hidUsage(device) == kHIDUsage_GD_Mouse,
+                      !hidIsBuiltIn(device), !keyboardSites.contains(hidLocation(device)) {
+                mouseFound = true
+            }
+        }
+        isTrackpadPresent = padFound
+        isStandaloneMousePresent = mouseFound
+    }
+
+    private func hidNumber(_ device: IOHIDDevice, _ key: String) -> Int {
+        (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue ?? 0
+    }
+    private func hidLocation(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDLocationIDKey) }
+    private func hidUsagePage(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDPrimaryUsagePageKey) }
+    private func hidUsage(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDPrimaryUsageKey) }
+    private func hidIsBuiltIn(_ device: IOHIDDevice) -> Bool {
+        (IOHIDDeviceGetProperty(device, kIOHIDBuiltInKey as CFString) as? NSNumber)?.boolValue ?? false
+    }
+    private func isKeyboardInterface(_ device: IOHIDDevice) -> Bool {
+        hidUsagePage(device) == kHIDPage_KeyboardOrKeypad
+            || (hidUsagePage(device) == kHIDPage_GenericDesktop && hidUsage(device) == kHIDUsage_GD_Keyboard)
+    }
+
+    /// Any real pad under the hand: Magic Trackpad, the built-in one, third-party touchpads. Virtual pads excluded.
+    private func isTrackpadDevice(_ device: IOHIDDevice) -> Bool {
+        let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String)?.lowercased() ?? ""
+        guard product.contains("trackpad") || product.contains("touchpad") else { return false }
+        return !product.contains("virtual") && !product.contains("sidecar") && !product.contains("remote")
     }
 
     private func checkTabletEvent(_ event: CGEvent) {
@@ -771,6 +876,9 @@ final class InputEngine {
             updateMouseButton(2, isDown: false)
         case .scrollWheel:
             lastMouseMoveTime = CACurrentMediaTime()
+            // Fixed-point deltas carry sub-line precision, which is what a two-finger trackpad scroll produces
+            scrollAccumX += CGFloat(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2))
+            scrollAccumY += CGFloat(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
         default:
             break
         }
