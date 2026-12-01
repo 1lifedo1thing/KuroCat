@@ -1701,13 +1701,32 @@ private:
         }
     }
 
+    // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
+    // Insets of the keycap top face inside its footprint, in keyboard quad units (su / sv).
+    struct KeycapInset { float side, top, bottom; };
+    static KeycapInset keycapInset(float press) {
+        // Resting: 0.5 px back, ~2 px front wall. Fully pressed the top travels ~1.4 px down.
+        const float travel = std::clamp(press, 0.0f, 1.0f) * 0.032f;
+        return { 0.0042f, 0.012f + travel, 0.046f - travel };
+    }
+    struct KeycapShades { Gdiplus::Color top, skirt; BYTE highlight; };
+    static KeycapShades keycapShades(Gdiplus::Color fill) {
+        using Gdiplus::Color;
+        const float lum = (0.2126f * fill.GetR() + 0.7152f * fill.GetG() + 0.0722f * fill.GetB()) / 255.0f;
+        const bool dark = lum < 0.45f;
+        // Dark caps get a slightly lifted top so the step stays visible.
+        Color top = dark ? blendColor(fill, Color(fill.GetA(), 255, 255, 255), 0.10f) : fill;
+        Color skirt = blendColor(fill, Color(fill.GetA(), 0, 0, 0), dark ? 0.30f : 0.24f);
+        return { top, skirt, (BYTE)(dark ? 41 : 140) };
+    }
+
     static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped = false) {
         using namespace Gdiplus;
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
         Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f);
         Pt br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
-        constexpr float depth = 4.5f;
+        constexpr float depth = 6.0f;  // deeper case reads as a chunky mechanical board
 
         // Shadow
         {
@@ -1806,20 +1825,25 @@ private:
             float sv0 = (1.0f - (cap.row + 1) / 5.0f) + padV;
             float sv1 = (1.0f - cap.row / 5.0f) - padV;
 
-            float dy = glow * 1.9f;
-            Pt kTL = KeyboardLayout::screenQuadPoint(su0, sv0); kTL.y += dy;
-            Pt kTR = KeyboardLayout::screenQuadPoint(su1, sv0); kTR.y += dy;
-            Pt kBR = KeyboardLayout::screenQuadPoint(su1, sv1); kBR.y += dy;
-            Pt kBL = KeyboardLayout::screenQuadPoint(su0, sv1); kBL.y += dy;
+            // Mechanical keycap: the footprint is the darker skirt (side walls); the top face
+            // sits inset on it with a taller front wall, and sinks into the skirt when pressed.
+            const KeycapInset ki = keycapInset(glow);
+            Pt fTL = KeyboardLayout::screenQuadPoint(su0, sv0);
+            Pt fTR = KeyboardLayout::screenQuadPoint(su1, sv0);
+            Pt fBR = KeyboardLayout::screenQuadPoint(su1, sv1);
+            Pt fBL = KeyboardLayout::screenQuadPoint(su0, sv1);
+            const float tv0 = sv0 + ki.top, tv1 = sv1 - ki.bottom;
+            Pt kTL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv0);
+            Pt kTR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv0);
+            Pt kBR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv1);
+            Pt kBL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv1);
 
             // Where this keycap sits along the marquee axis, and how bright the comet makes it.
-            float kcx = (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25f;
-            float kcy = (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25f;
+            float kcx = (fTL.x + fTR.x + fBR.x + fBL.x) * 0.25f;
+            float kcy = (fTL.y + fTR.y + fBR.y + fBL.y) * 0.25f;
             float kt = std::clamp(((kcx - tl.x) * bandDx + (kcy - tl.y) * bandDy) / bandLen2, 0.0f, 1.0f);
             float mq = mqWave(kt);
 
-            GraphicsPath kp;
-            addQuadPoly(kp, kTL, kTR, kBR, kBL);
             Color fill = cap.isAmberAccent ? accentCol : keyCol;
             if (mq > 0.015f) {
                 // Head of the comet reads hot (near white), the trailing keys stay saturated.
@@ -1827,16 +1851,27 @@ private:
                 fill = blendColor(fill, lit, std::clamp(mq * 0.88f, 0.0f, 0.9f));
             }
             if (glow > 0.02f) fill = blendColor(fill, glowCol, glow * 0.55f);
+            const KeycapShades shades = keycapShades(fill);
 
-            SolidBrush kb(fill);
-            g.FillPath(&kb, &kp);
+            GraphicsPath fp;
+            addQuadPoly(fp, fTL, fTR, fBR, fBL);
+            SolidBrush skirtBrush(shades.skirt);
+            g.FillPath(&skirtBrush, &fp);
             if (mq > 0.10f) {
                 Pen litPen(Color((BYTE)std::clamp(mq * 215.0f, 0.0f, 215.0f),
                                  mqCol.GetR(), mqCol.GetG(), mqCol.GetB()), 1.0f);
-                g.DrawPath(&litPen, &kp);
+                g.DrawPath(&litPen, &fp);
             } else {
-                g.DrawPath(&keyBorderPen, &kp);
+                g.DrawPath(&keyBorderPen, &fp);
             }
+
+            GraphicsPath kp;
+            addQuadPoly(kp, kTL, kTR, kBR, kBL);
+            SolidBrush topBrush(shades.top);
+            g.FillPath(&topBrush, &kp);
+            // Light catching the back edge of the top face.
+            Pen edgePen(Color(shades.highlight, 255, 255, 255), 0.55f);
+            g.DrawLine(&edgePen, PointF(kTL.x + 0.4f, kTL.y + 0.35f), PointF(kTR.x - 0.4f, kTR.y + 0.35f));
 
             // Under-key bloom where the beam is hottest, so the light spills between caps.
             if (mq > 0.45f) {
@@ -1864,9 +1899,9 @@ private:
                         // The spacebar sits right under the cat: its legs hide the middle, and an
                         // unlabeled visible end looked like an odd blank patch beside the cat.
                         // Label the end that stays visible instead.
-                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (sv0 + sv1) * 0.5f);
+                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (tv0 + tv1) * 0.5f);
                         cx = sp.x;
-                        cy = sp.y + dy;
+                        cy = sp.y;
                     }
                     Color txtCol;
                     if (cap.isAmberAccent) {

@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -125,9 +125,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
+                KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                 self.wakeToActive()
             }
         }
+        engine.onKeyUp = { key in
+            DispatchQueue.main.async {
+                KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
+            }
+        }
+        KeySoundEngine.shared.configure(profile: CatSettings.shared.keySoundProfile,
+                                        volume: CatSettings.shared.keySoundVolume)
+        KeySoundEngine.shared.configurePurr(mode: CatSettings.shared.purrMode,
+                                            volume: CatSettings.shared.purrVolume)
         engine.onMouseClick = { [weak self] button, isDown in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -488,6 +498,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasYawning = physics.isYawning
         let wasToastActive = view.toastActive
         physics.step(dt: dt, windowFrameInScreen: physicsFrame)
+        KeySoundEngine.shared.updatePurrMood(
+            petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
+            sleepiness: Float(physics.sleepiness),
+            lieIntensity: Float(physics.lieIntensity.value),
+            angerIntensity: Float(physics.angerIntensity.value),
+            dizzyIntensity: Float(physics.dizzyIntensity.value),
+            scruffDizzyIntensity: Float(physics.scruffDizzyIntensity.value)
+        )
         view.updateHoverAndClickThrough()
         view.tickToast(dt: dt)
 
@@ -1714,9 +1732,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
         let message = L(
-            "• 全皮肤手柄模式：除小豆泥、大比格两款特殊造型外，所有内置猫及导入皮肤现均支持手柄模式。缠绕手柄的尾巴复用皮肤自身的底色、渐变、条纹环纹与 v2 贴图，并修正右侧绕至正面的衔接。\n\n• Windows 手柄体验修复：首次连接键位选择窗置顶显示不再被后台窗口遮挡；多手柄/虚拟手柄在线时自动锁定当前实际操作的设备，并补充旧版 XInput 与 HID 报告兼容。\n\n• 抬手渐变爪套平滑过渡：修复渐变手臂皮肤在抬手或抓鼠标时出现水平分割线的问题，与坐姿及拎起态保持一致。\n\n• 比格瞳多姿态细节修正：还原源画左右耳与眼眶方向、拉宽眼距并放大常态头部、补齐睡姿后脚与拎起双后脚，拎起时头部保持稳定且四肢与尾巴围绕根部定点摆动。",
-            "• Gamepad mode for all standard skins: All built-in cats and imported skins (excluding Douni and Beagle) now support gamepad mode. The coiled tail reuses each skin's coat color, gradient, stripes/rings, and v2 tail texture, with a continuous front bridge across the right cheek and bumper.\n\n• Windows gamepad fixes: The first-time layout prompt stays topmost so it won't hide behind games or browsers; active input automatically switches between XInput slots and Raw Input HID devices, with legacy XInput and padded HID report compatibility.\n\n• Smooth paw-cuff gradients: Fixed the hard horizontal seam when reaching or holding the mouse on gradient-arm skins.\n\n• Beagle pose polish: Fixed swapped ears/eyes, widened eye spacing and enlarged sitting head, restored the sleeping hind paw and both lifted hind paws, kept the lifted head steady with root-pivoted limb/tail swings, and added alternating sweat drops when angry.",
-            "• Геймпад для всех обычных скинов: режим геймпада теперь работает на всех встроенных котах и импортированных скинах (кроме особых стилей Douni и Beagle). Обёрнутый вокруг контроллера хвост повторяет окрас, градиент, полосы и v2-текстуру скина, а дуга спереди плавно соединяется с первым витком.\n\n• Исправления геймпада на Windows: окно выбора раскладки при первом подключении теперь отображается поверх окон; ввод автоматически переключается на активный XInput-слот или HID-контроллер.\n\n• Плавный переход градиента лап: устранена резкая горизонтальная граница при поднятии лапки к мыши на скинах с градиентом.\n\n• Доработка поз Бигля: исправлены перепутанные уши и глаза, расширена посадка глаз и увеличена голова, возвращена задняя лапка во сне и обе задние лапки при поднятии с плавным покачиванием от корня."
+            "• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n• 换肤过渡动画与触控板模式：切换皮肤新增滑入顶头换位动画；macOS 使用触控板时桌面鼠标自动换为玻璃触控板。\n\n• 品牌图标与稳定性提升：全新耳机小黑猫图标；修复 macOS 改键工具长时泄漏、Windows 渲染提速、Windows 重复按键气泡（#75）与直播绿幕普通窗口适配。",
+            "• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n• Skin Swap Transition & Trackpad Mode: Smooth slide-in/head-bump transition when switching skins; macOS automatically replaces the mouse with a glass trackpad when using Trackpad / Magic Trackpad.\n\n• Brand Icon & Fixes: New headphone-cat icon across apps, faster Windows compositing, Windows duplicate key-badge fix (#75), macOS HID leak fix (#87), and live green-screen window improvements.",
+            "• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n• Смена скина и трекпад: плавная анимация смены скина и режим стеклянного трекпада на macOS.\n\n• Новый значок и исправления: ускорение рендера на Windows, устранение двойных пузырьков клавиш (#75) и утечки HID на macOS (#87)."
         )
         presentNonModalUpdatePrompt(
             title: title,

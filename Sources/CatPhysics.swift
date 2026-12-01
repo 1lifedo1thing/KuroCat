@@ -159,6 +159,22 @@ final class CatSettings {
     var marqueeMode: KeyboardMarqueeMode {
         didSet { UserDefaults.standard.set(marqueeMode.rawValue, forKey: "KuroCat.MarqueeMode") }
     }
+    /// Optional mechanical keyboard sound: 0 = off, 1 = linear, 2 = tactile, 3 = clicky.
+    var keySoundProfile: Int {
+        didSet { UserDefaults.standard.set(keySoundProfile, forKey: "KuroCat.KeySoundProfile") }
+    }
+    /// Keyboard sound volume, 0...100.
+    var keySoundVolume: Int {
+        didSet { UserDefaults.standard.set(keySoundVolume, forKey: "KuroCat.KeySoundVolume") }
+    }
+    /// Cozy cat purring sound: 0 = off, 1 = pet/sleep (default), 2 = always ambient white noise (stops on anger/dizzy).
+    var purrMode: Int {
+        didSet { UserDefaults.standard.set(purrMode, forKey: "KuroCat.PurrMode") }
+    }
+    /// Cat purr volume, 0...100.
+    var purrVolume: Int {
+        didSet { UserDefaults.standard.set(purrVolume, forKey: "KuroCat.PurrVolume") }
+    }
     /// 换肤时的动画：新猫从左侧滑入 → 两只猫顶头 → 旧猫从右侧滑出
     var skinSwapAnimation: Bool {
         didSet { UserDefaults.standard.set(skinSwapAnimation, forKey: "KuroCat.SkinSwapAnimation") }
@@ -317,6 +333,10 @@ final class CatSettings {
         tailEasterEgg = d.object(forKey: "KuroCat.TailEasterEgg") as? Bool ?? true
         keyboardMarquee = d.object(forKey: "KuroCat.KeyboardMarquee") as? Bool ?? true
         marqueeMode = KeyboardMarqueeMode(rawValue: d.object(forKey: "KuroCat.MarqueeMode") as? Int ?? 3) ?? .all
+        keySoundProfile = max(0, min(3, d.object(forKey: "KuroCat.KeySoundProfile") as? Int ?? 0))
+        keySoundVolume = max(0, min(100, d.object(forKey: "KuroCat.KeySoundVolume") as? Int ?? 60))
+        purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
+        purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))
         skinSwapAnimation = d.object(forKey: "KuroCat.SkinSwapAnimation") as? Bool ?? true
         levelKeyboard = d.object(forKey: "KuroCat.LevelKeyboard") as? Bool ?? true
         KeyboardLayout.levelKeyboard = levelKeyboard

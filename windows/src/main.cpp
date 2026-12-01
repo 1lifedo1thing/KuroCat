@@ -58,6 +58,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "KeySoundPlayer.hpp"
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -80,10 +81,11 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "winmm.lib")
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.6.3";
+constexpr const wchar_t* APP_VERSION = L"1.7.0";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -270,6 +272,7 @@ struct AppState {
     NOTIFYICONDATAW nid = {};
 
     CatSettings settings;
+    KeySoundPlayer keySound;
     InputEngine input;
     CatPhysics physics;
     WindowsGamepadInput gamepadInput;
@@ -2588,6 +2591,10 @@ enum CtrlId : int {
     ID_CHK_SKIN_SWAP,
     ID_TYPING_LIMB_COMBO,
     ID_TABLET_COMBO,
+    ID_KEY_SOUND_COMBO,
+    ID_KEY_SOUND_VOLUME_COMBO,
+    ID_PURR_MODE_COMBO,
+    ID_PURR_VOLUME_COMBO,
     ID_CHK_TOPMOST,
     ID_CHK_AUTOHIDE_FS,
     ID_CHK_AUTO_HEADPHONES,
@@ -2610,6 +2617,16 @@ enum CtrlId : int {
     ID_TAB_2,
     ID_HEADER_SUB
 };
+
+// Windows has no slider control in this window, so volume is a 5-step dropdown.
+static constexpr int kKeySoundVolumeSteps = 5;
+static constexpr int kKeySoundVolumeLevels[kKeySoundVolumeSteps] = {20, 40, 60, 80, 100};
+static int keySoundVolumeIndex(int volume) {
+    int best = 0;
+    for (int i = 1; i < kKeySoundVolumeSteps; ++i)
+        if (std::abs(kKeySoundVolumeLevels[i] - volume) < std::abs(kKeySoundVolumeLevels[best] - volume)) best = i;
+    return best;
+}
 
 bool isWindowsDarkMode() {
     HKEY hKey = nullptr;
@@ -2779,6 +2796,14 @@ void rebuildCombosAndSync(AppState& app) {
         : (app.settings.tailEasterEgg ? 2 : 3);
     SendMessageW(GetDlgItem(hwnd, ID_TYPING_LIMB_COMBO), CB_SETCURSEL, (WPARAM)limbIdx, 0);
     SendMessageW(GetDlgItem(hwnd, ID_TABLET_COMBO), CB_SETCURSEL, (WPARAM)app.settings.tabletMode, 0);
+    SendMessageW(GetDlgItem(hwnd, ID_KEY_SOUND_COMBO), CB_SETCURSEL, (WPARAM)app.settings.keySoundProfile, 0);
+    SendMessageW(GetDlgItem(hwnd, ID_KEY_SOUND_VOLUME_COMBO), CB_SETCURSEL,
+                 (WPARAM)keySoundVolumeIndex(app.settings.keySoundVolume), 0);
+    EnableWindow(GetDlgItem(hwnd, ID_KEY_SOUND_VOLUME_COMBO), app.settings.keySoundProfile != 0);
+    SendMessageW(GetDlgItem(hwnd, ID_PURR_MODE_COMBO), CB_SETCURSEL, (WPARAM)app.settings.purrMode, 0);
+    SendMessageW(GetDlgItem(hwnd, ID_PURR_VOLUME_COMBO), CB_SETCURSEL,
+                 (WPARAM)keySoundVolumeIndex(app.settings.purrVolume), 0);
+    EnableWindow(GetDlgItem(hwnd, ID_PURR_VOLUME_COMBO), app.settings.purrMode != 0);
     SendMessageW(GetDlgItem(hwnd, ID_OBS_COMBO), CB_SETCURSEL, (WPARAM)app.settings.obsCaptureMode, 0);
     SendMessageW(GetDlgItem(hwnd, ID_LANG_COMBO), CB_SETCURSEL, (WPARAM)std::clamp(app.settings.language, 0, 2), 0);
 
@@ -3201,6 +3226,28 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 } else if (id == ID_TABLET_COMBO && sel <= 2) {
                     app->settings.tabletMode = sel;
                     app->settings.saveToRegistry();
+                } else if (id == ID_KEY_SOUND_COMBO && sel >= 0 && sel <= 3) {
+                    app->settings.keySoundProfile = sel;
+                    app->settings.saveToRegistry();
+                    app->keySound.configure(app->settings.keySoundProfile, app->settings.keySoundVolume);
+                    app->keySound.preview();
+                    EnableWindow(GetDlgItem(hwnd, ID_KEY_SOUND_VOLUME_COMBO), sel != 0);
+                } else if (id == ID_KEY_SOUND_VOLUME_COMBO && sel >= 0 && sel < kKeySoundVolumeSteps) {
+                    app->settings.keySoundVolume = kKeySoundVolumeLevels[sel];
+                    app->settings.saveToRegistry();
+                    app->keySound.configure(app->settings.keySoundProfile, app->settings.keySoundVolume);
+                    app->keySound.preview();
+                } else if (id == ID_PURR_MODE_COMBO && sel >= 0 && sel <= 2) {
+                    app->settings.purrMode = sel;
+                    app->settings.saveToRegistry();
+                    app->keySound.configurePurr(app->settings.purrMode, app->settings.purrVolume);
+                    app->keySound.previewPurr();
+                    EnableWindow(GetDlgItem(hwnd, ID_PURR_VOLUME_COMBO), sel != 0);
+                } else if (id == ID_PURR_VOLUME_COMBO && sel >= 0 && sel < kKeySoundVolumeSteps) {
+                    app->settings.purrVolume = kKeySoundVolumeLevels[sel];
+                    app->settings.saveToRegistry();
+                    app->keySound.configurePurr(app->settings.purrMode, app->settings.purrVolume);
+                    app->keySound.previewPurr();
                 } else if (id == ID_OBS_COMBO && sel <= 2) {
                     app->settings.obsCaptureMode = sel;
                     if (sel != 1) app->settings.obsHideDesktop = false;
@@ -3417,7 +3464,7 @@ void showSettingsWindow(AppState& app) {
     float dpiScale = GetDeviceCaps(screen, LOGPIXELSY) / 96.0f;
     ReleaseDC(nullptr, screen);
 
-    const int W = 520, H = 570;
+    const int W = 520, H = 604;
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     RECT frameRc = { 0, 0, 0, 0 };
     AdjustWindowRectEx(&frameRc, style, FALSE, 0);
@@ -3572,6 +3619,35 @@ void showSettingsWindow(AppState& app) {
         addTabCtrl(1,L"STATIC",tr(L"手柄模式",L"Gamepad Layout",L"Геймпад"),SS_LEFT,xL,y+3,96,20,0);
         const auto padCb = addTabCtrl(1,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,140,y,344,160,ID_GAMEPAD_COMBO);
         fillGamepadSettings(padCb,lang);
+        y += dy + 6;
+
+        // Optional mechanical keyboard sounds (off by default) + volume.
+        addTabCtrl(1, L"STATIC", tr(L"键盘音效", L"Keyboard Sound", L"Звук клавиатуры"), SS_LEFT, xL, y + 3, 96, 20, 0);
+        HWND soundCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 220, 140, ID_KEY_SOUND_COMBO);
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"红轴（线性 · 沉稳）", L"Linear (Red Switch)", L"Линейные (красные)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"茶轴（段落 · 柔和）", L"Tactile (Brown Switch)", L"Тактильные (коричневые)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"青轴（清脆 · 咔哒）", L"Clicky (Blue Switch)", L"Кликающие (синие)"));
+        HWND volCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 370, y, 114, 160, ID_KEY_SOUND_VOLUME_COMBO);
+        for (int i = 0; i < kKeySoundVolumeSteps; ++i) {
+            const std::wstring item = std::wstring(tr(L"音量 ", L"Volume ", L"Громкость ")) +
+                                      std::to_wstring(kKeySoundVolumeLevels[i]) + L"%";
+            SendMessageW(volCb, CB_ADDSTRING, 0, (LPARAM)item.c_str());
+        }
+        y += dy + 2;
+
+        // Cat purring sound (pet/sleep by default, or continuous white noise; stops on anger/dizzy).
+        addTabCtrl(1, L"STATIC", tr(L"呼噜声", L"Cat Purring", L"Мурлыканье"), SS_LEFT, xL, y + 3, 96, 20, 0);
+        HWND purrCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 220, 140, ID_PURR_MODE_COMBO);
+        SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
+        SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"摸头与睡觉（默认）", L"Pet & Sleep (Default)", L"Поглаживание и сон"));
+        SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"常驻白噪音（生气/眩晕停止）", L"Always White Noise", L"Постоянное (белый шум)"));
+        HWND purrVolCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 370, y, 114, 160, ID_PURR_VOLUME_COMBO);
+        for (int i = 0; i < kKeySoundVolumeSteps; ++i) {
+            const std::wstring item = std::wstring(tr(L"音量 ", L"Volume ", L"Громкость ")) +
+                                      std::to_wstring(kKeySoundVolumeLevels[i]) + L"%";
+            SendMessageW(purrVolCb, CB_ADDSTRING, 0, (LPARAM)item.c_str());
+        }
     }
 
     // --- Tab 2: System ---
@@ -3968,18 +4044,18 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
-        L"• 全皮肤手柄模式：除小豆泥、大比格两款特殊造型外，所有内置猫及导入皮肤现均支持手柄模式。缠绕手柄的尾巴复用皮肤自身的底色、渐变、条纹环纹与 v2 贴图，并修正右侧绕至正面的衔接。\n\n"
-        L"• Windows 手柄体验修复：首次连接键位选择窗置顶显示不再被后台窗口遮挡；多手柄/虚拟手柄在线时自动锁定当前实际操作的设备，并补充旧版 XInput 与 HID 报告兼容。\n\n"
-        L"• 抬手渐变爪套平滑过渡：修复渐变手臂皮肤在抬手或抓鼠标时出现水平分割线的问题，与坐姿及拎起态保持一致。\n\n"
-        L"• 比格瞳多姿态细节修正：还原源画左右耳与眼眶方向、拉宽眼距并放大常态头部、补齐睡姿后脚与拎起双后脚，拎起时头部保持稳定且四肢与尾巴围绕根部定点摆动。",
-        L"• Gamepad mode for all standard skins: All built-in cats and imported skins (excluding Douni and Beagle) now support gamepad mode. The coiled tail reuses each skin's coat color, gradient, stripes/rings, and v2 tail texture, with a continuous front bridge across the right cheek and bumper.\n\n"
-        L"• Windows gamepad fixes: The first-time layout prompt stays topmost so it won't hide behind games or browsers; active input automatically switches between XInput slots and Raw Input HID devices, with legacy XInput and padded HID report compatibility.\n\n"
-        L"• Smooth paw-cuff gradients: Fixed the hard horizontal seam when reaching or holding the mouse on gradient-arm skins.\n\n"
-        L"• Beagle pose polish: Fixed swapped ears/eyes, widened eye spacing and enlarged sitting head, restored the sleeping hind paw and both lifted hind paws, kept the lifted head steady with root-pivoted limb/tail swings, and added alternating sweat drops when angry.",
-        L"• Геймпад для всех обычных скинов: режим геймпада теперь работает на всех встроенных котах и импортированных скинах (кроме особых стилей Douni и Beagle). Обёрнутый вокруг контроллера хвост повторяет окрас, градиент, полосы и v2-текстуру скина, а дуга спереди плавно соединяется с первым витком.\n\n"
-        L"• Исправления геймпада на Windows: окно выбора раскладки при первом подключении теперь отображается поверх окон; ввод автоматически переключается на активный XInput-слот или HID-контроллер.\n\n"
-        L"• Плавный переход градиента лап: устранена резкая горизонтальная граница при поднятии лапки к мыши на скинах с градиентом.\n\n"
-        L"• Доработка поз Бигля: исправлены перепутанные уши и глаза, расширена посадка глаз и увеличена голова, возвращена задняя лапка во сне и обе задние лапки при поднятии с плавным покачиванием от корня."
+        L"• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n"
+        L"• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n"
+        L"• 换肤过渡动画：切换皮肤新增滑入顶头换位动画（外观设置可关闭）。\n\n"
+        L"• 性能与稳定性修复：全新耳机小黑猫图标；Windows 主合成提速、修复重复按键气泡（#75）与直播绿幕普通窗口捕获适配。",
+        L"• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n"
+        L"• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n"
+        L"• Skin Swap Transition: Smooth slide-in/head-bump transition when switching skins (toggleable in Settings).\n\n"
+        L"• Performance & Fixes: New headphone-cat app icon, faster Windows compositing, duplicate key-badge fix (#75), and live green-screen window improvements.",
+        L"• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n"
+        L"• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n"
+        L"• Плавная смена скина: анимация при переключении скина.\n\n"
+        L"• Новый значок и исправления: ускорение рендера на Windows, устранение двойных пузырьков клавиш (#75) и улучшение окна захвата."
     );
     showUpdateResultWindow(
         app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
@@ -4695,6 +4771,12 @@ void tickAndRender(AppState& app) {
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
                      curSkin.renderStyle == SkinRenderStyle::Beagle);
+    app.keySound.updatePurrMood(std::max(app.physics.petHeadIntensity, app.physics.petBodyIntensity),
+                                app.physics.sleepiness,
+                                app.physics.lieIntensity.value,
+                                app.physics.angerIntensity.value,
+                                app.physics.dizzyIntensity.value,
+                                app.physics.scruffDizzyIntensity.value);
     if (!physicsLooksSane(app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
@@ -5596,6 +5678,17 @@ bool handleNativeSelfUpdateIfRequested() {
     return false;
 }
 
+// Wide keys (space, enter, shift, backspace, caps lock) get the deeper stabilised sound.
+static bool isWideKeySound(PhysicalKey k) {
+    switch (k) {
+    case PhysicalKey::Space: case PhysicalKey::Enter: case PhysicalKey::Backspace:
+    case PhysicalKey::LeftShift: case PhysicalKey::RightShift: case PhysicalKey::CapsLock:
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::wstring layoutKeyBadge(PhysicalKey key, UINT scanCode) {
     const auto fallback = keyBadgeLabel(key);
     if (fallback.size() != 1 || fallback.front() > 0x7f) return {};
@@ -5686,6 +5779,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     AppState app;
     g_app = &app;
     app.settings.loadFromRegistry();
+    app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
+    app.keySound.configurePurr(app.settings.purrMode, app.settings.purrVolume);
     SkinLibrary::customDir() = utf8ToWide(app.settings.customSkinsDir);
     KeyboardLayout::levelKeyboard() = app.settings.levelKeyboard;
     CatSettings::loadStatsFromRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
@@ -5731,6 +5826,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
                                    &app.input.activeKeys, label);
+        app.keySound.keyDown(isWideKeySound(k));
+    };
+    app.input.onKeyUp = [&](PhysicalKey k) {
+        app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {

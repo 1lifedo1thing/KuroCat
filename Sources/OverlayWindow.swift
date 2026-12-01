@@ -1570,6 +1570,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var legendsSwitch: KuroSwitchControl?
     private var marqueeSwitch: KuroSwitchControl?
     private var marqueeModePopup: NSPopUpButton!
+    private var keySoundPopup: NSPopUpButton?
+    private var keySoundSlider: NSSlider?
+    private var keySoundValLabel: NSTextField?
+    private var purrPopup: NSPopUpButton?
+    private var purrSlider: NSSlider?
+    private var purrValLabel: NSTextField?
     private var levelKeyboardSwitch: KuroSwitchControl?
     private var fullscreenOverlaySwitch: KuroSwitchControl?
     private var clickThroughSwitch: KuroSwitchControl?
@@ -1626,6 +1632,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         skinSwapSwitch = nil
         badgesSwitch = nil; mouseBadgesSwitch = nil; legendsSwitch = nil; marqueeSwitch = nil
         marqueeModePopup = nil
+        keySoundPopup = nil; keySoundSlider = nil; keySoundValLabel = nil
+        purrPopup = nil; purrSlider = nil; purrValLabel = nil
         levelKeyboardSwitch = nil; fullscreenOverlaySwitch = nil; clickThroughSwitch = nil
         autoHideSwitch = nil; autoHeadphonesSwitch = nil; obsHideSwitch = nil
         autoStartSwitch = nil; hourlySwitch = nil
@@ -1912,7 +1920,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 skinSwapSwitch = swapSw
             }
         } else if activeTab == 1 {
-            addCard(rows: 13) { card, rh in
+            addCard(rows: 17) { card, rh in
                 card.addSubview(makeLabel(tr("拎起拖拽动画", "Scruff-Drag Lift Animation", "Анимация «за шкирку» при перетаскивании"), yPos: 3, width: 360))
                 let dragSw = makeSwitch(s.enableDragAnimation, action: #selector(onToggleDragAnim), yPos: 3)
                 card.addSubview(dragSw); dragAnimSwitch = dragSw
@@ -2026,6 +2034,69 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 gamepad.target = self
                 gamepad.action = #selector(onGamepadModeSelected(_:))
                 card.addSubview(gamepad)
+                addRowDivider(card, yPos: gamepadRow + rh)
+
+                // Optional mechanical keyboard sounds (off by default) + volume.
+                let soundRow = gamepadRow + rh
+                card.addSubview(makeLabel(tr("键盘音效", "Keyboard Sound", "Звук клавиатуры"), yPos: soundRow, width: 120))
+                let soundP = NSPopUpButton(frame: NSRect(x: 144, y: soundRow + 8, width: 320, height: 24), pullsDown: false)
+                soundP.addItems(withTitles: [
+                    tr("关闭", "Off", "Выкл."),
+                    tr("红轴（线性 · 沉稳）", "Linear (Red Switch)", "Линейные (красные)"),
+                    tr("茶轴（段落 · 柔和）", "Tactile (Brown Switch)", "Тактильные (коричневые)"),
+                    tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)")
+                ])
+                soundP.selectItem(at: max(0, min(3, s.keySoundProfile)))
+                soundP.target = self
+                soundP.action = #selector(onKeySoundSelected)
+                card.addSubview(soundP); keySoundPopup = soundP
+                addRowDivider(card, yPos: soundRow + rh)
+
+                let volRow = soundRow + rh
+                card.addSubview(makeLabel(tr("音效音量", "Sound Volume", "Громкость звука"), yPos: volRow, width: 120))
+                let volSl = NSSlider(value: Double(s.keySoundVolume), minValue: 0, maxValue: 100,
+                                     target: self, action: #selector(onKeySoundVolumeChanged))
+                volSl.trackFillColor = KuroUITheme.accent
+                volSl.frame = NSRect(x: 144, y: volRow + 10, width: 266, height: 20)
+                volSl.isEnabled = s.keySoundProfile != 0
+                card.addSubview(volSl); keySoundSlider = volSl
+                let volVal = NSTextField(labelWithString: "\(s.keySoundVolume)%")
+                volVal.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                volVal.textColor = KuroUITheme.secondaryInk
+                volVal.alignment = .right
+                volVal.frame = NSRect(x: 416, y: volRow + 11, width: 48, height: 18)
+                card.addSubview(volVal); keySoundValLabel = volVal
+                addRowDivider(card, yPos: volRow + rh)
+
+                // Cozy cat purring sound (pet/sleep by default, or continuous white noise; stops on anger/dizzy).
+                let purrRow = volRow + rh
+                card.addSubview(makeLabel(tr("呼噜声", "Cat Purring", "Мурлыканье"), yPos: purrRow, width: 120))
+                let purrP = NSPopUpButton(frame: NSRect(x: 144, y: purrRow + 8, width: 320, height: 24), pullsDown: false)
+                purrP.addItems(withTitles: [
+                    tr("关闭", "Off", "Выкл."),
+                    tr("摸头与睡觉（默认）", "Pet & Sleep (Default)", "Поглаживание и сон"),
+                    tr("常驻白噪音（生气/眩晕停止）", "Always White Noise", "Постоянное (белый шум)")
+                ])
+                purrP.selectItem(at: max(0, min(2, s.purrMode)))
+                purrP.target = self
+                purrP.action = #selector(onPurrSelected)
+                card.addSubview(purrP); purrPopup = purrP
+                addRowDivider(card, yPos: purrRow + rh)
+
+                let pVolRow = purrRow + rh
+                card.addSubview(makeLabel(tr("呼噜音量", "Purr Volume", "Громкость мурлыканья"), yPos: pVolRow, width: 120))
+                let pVolSl = NSSlider(value: Double(s.purrVolume), minValue: 0, maxValue: 100,
+                                      target: self, action: #selector(onPurrVolumeChanged))
+                pVolSl.trackFillColor = KuroUITheme.accent
+                pVolSl.frame = NSRect(x: 144, y: pVolRow + 10, width: 266, height: 20)
+                pVolSl.isEnabled = s.purrMode != 0
+                card.addSubview(pVolSl); purrSlider = pVolSl
+                let pVolVal = NSTextField(labelWithString: "\(s.purrVolume)%")
+                pVolVal.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                pVolVal.textColor = KuroUITheme.secondaryInk
+                pVolVal.alignment = .right
+                pVolVal.frame = NSRect(x: 416, y: pVolRow + 11, width: 48, height: 18)
+                card.addSubview(pVolVal); purrValLabel = pVolVal
             }
         } else {
             addCard(rows: 9) { card, rh in
@@ -2324,6 +2395,43 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         CatSettings.shared.keyboardMarquee = (marqueeSwitch?.isOn == true)
         marqueeModePopup?.isEnabled = CatSettings.shared.keyboardMarquee
         onSettingsChanged?()
+    }
+
+    @objc private func onKeySoundSelected() {
+        let idx = max(0, min(3, keySoundPopup?.indexOfSelectedItem ?? 0))
+        CatSettings.shared.keySoundProfile = idx
+        keySoundSlider?.isEnabled = idx != 0
+        KeySoundEngine.shared.configure(profile: idx, volume: CatSettings.shared.keySoundVolume)
+        KeySoundEngine.shared.preview()
+        onSettingsChanged?()
+    }
+
+    @objc private func onKeySoundVolumeChanged() {
+        guard let sl = keySoundSlider else { return }
+        let vol = Int(sl.doubleValue.rounded())
+        CatSettings.shared.keySoundVolume = vol
+        keySoundValLabel?.stringValue = "\(vol)%"
+        KeySoundEngine.shared.configure(profile: CatSettings.shared.keySoundProfile, volume: vol)
+        // Preview once the drag ends, not on every step.
+        if NSApp.currentEvent?.type == .leftMouseUp { KeySoundEngine.shared.preview() }
+    }
+
+    @objc private func onPurrSelected() {
+        let idx = max(0, min(2, purrPopup?.indexOfSelectedItem ?? 1))
+        CatSettings.shared.purrMode = idx
+        purrSlider?.isEnabled = idx != 0
+        KeySoundEngine.shared.configurePurr(mode: idx, volume: CatSettings.shared.purrVolume)
+        KeySoundEngine.shared.previewPurr()
+        onSettingsChanged?()
+    }
+
+    @objc private func onPurrVolumeChanged() {
+        guard let sl = purrSlider else { return }
+        let vol = Int(sl.doubleValue.rounded())
+        CatSettings.shared.purrVolume = vol
+        purrValLabel?.stringValue = "\(vol)%"
+        KeySoundEngine.shared.configurePurr(mode: CatSettings.shared.purrMode, volume: vol)
+        if NSApp.currentEvent?.type == .leftMouseUp { KeySoundEngine.shared.previewPurr() }
     }
 
     @objc private func onMarqueeModeSelected() {

@@ -1619,12 +1619,31 @@ private:
         }
     }
 
+    // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
+    // Insets of the keycap top face inside its footprint, in keyboard quad units (su / sv).
+    struct KeycapInset { float side, top, bottom; };
+    static KeycapInset keycapInset(float press) {
+        // Resting: 0.5 px back, ~2 px front wall. Fully pressed the top travels ~1.4 px down.
+        const float travel = std::clamp(press, 0.0f, 1.0f) * 0.032f;
+        return { 0.0042f, 0.012f + travel, 0.046f - travel };
+    }
+    struct KeycapShades { RGBA top, skirt; double highlight; };
+    static KeycapShades keycapShades(RGBA fill) {
+        const double lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+        const bool dark = lum < 0.45;
+        // Dark caps get a slightly lifted top so the step stays visible.
+        RGBA top = dark ? blend(fill, {1.0, 1.0, 1.0, fill.a}, 0.10f) : fill;
+        RGBA skirt = blend(fill, {0.0, 0.0, 0.0, fill.a}, dark ? 0.30f : 0.24f);
+        top.a = skirt.a = fill.a;
+        return { top, skirt, dark ? 0.16 : 0.55 };
+    }
+
     static void drawKeyboard(cairo_t* cr, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped = false) {
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
         Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f);
         Pt br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
-        constexpr float depth = 4.5f;
+        constexpr float depth = 6.0f;  // deeper case reads as a chunky mechanical board
 
         drawQuadPath(cr, {tl.x, tl.y + depth + 2}, {tr.x, tr.y + depth + 2},
                          {br.x, br.y + depth + 3}, {bl.x, bl.y + depth + 3});
@@ -1701,19 +1720,25 @@ private:
             float sv0 = (1.0f - (cap.row + 1) / 5.0f) + padV;
             float sv1 = (1.0f - cap.row / 5.0f) - padV;
 
-            float dy = glow * 1.9f;
-            Pt kTL = KeyboardLayout::screenQuadPoint(su0, sv0); kTL.y += dy;
-            Pt kTR = KeyboardLayout::screenQuadPoint(su1, sv0); kTR.y += dy;
-            Pt kBR = KeyboardLayout::screenQuadPoint(su1, sv1); kBR.y += dy;
-            Pt kBL = KeyboardLayout::screenQuadPoint(su0, sv1); kBL.y += dy;
+            // Mechanical keycap: the footprint is the darker skirt (side walls); the top face
+            // sits inset on it with a taller front wall, and sinks into the skirt when pressed.
+            const KeycapInset ki = keycapInset(glow);
+            Pt fTL = KeyboardLayout::screenQuadPoint(su0, sv0);
+            Pt fTR = KeyboardLayout::screenQuadPoint(su1, sv0);
+            Pt fBR = KeyboardLayout::screenQuadPoint(su1, sv1);
+            Pt fBL = KeyboardLayout::screenQuadPoint(su0, sv1);
+            const float tv0 = sv0 + ki.top, tv1 = sv1 - ki.bottom;
+            Pt kTL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv0);
+            Pt kTR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv0);
+            Pt kBR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv1);
+            Pt kBL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv1);
 
             // Where this keycap sits along the marquee axis, and how bright the comet makes it.
-            double kcx = (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25;
-            double kcy = (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25;
+            double kcx = (fTL.x + fTR.x + fBR.x + fBL.x) * 0.25;
+            double kcy = (fTL.y + fTR.y + fBR.y + fBL.y) * 0.25;
             float kt = std::clamp((float)(((kcx - tl.x) * bandDx + (kcy - tl.y) * bandDy) / bandLen2), 0.0f, 1.0f);
             float mq = mqWave(kt);
 
-            drawQuadPath(cr, kTL, kTR, kBR, kBL);
             RGBA fill = cap.isAmberAccent ? accentCol : keyCol;
             if (mq > 0.015f) {
                 // Head of the comet reads hot (near white), the trailing keys stay saturated.
@@ -1721,8 +1746,10 @@ private:
                 fill = blend(fill, lit, std::min(0.9f, mq * 0.88f));
             }
             if (glow > 0.02f) fill = blend(fill, glowCol, glow * 0.55);
+            const KeycapShades shades = keycapShades(fill);
 
-            setCol(cr, fill);
+            drawQuadPath(cr, fTL, fTR, fBR, fBL);
+            setCol(cr, shades.skirt);
             cairo_fill_preserve(cr);
             if (mq > 0.10f) {
                 cairo_set_source_rgba(cr, mqCol.r, mqCol.g, mqCol.b, std::min(0.84f, mq * 0.84f));
@@ -1731,6 +1758,16 @@ private:
                 setCol(cr, borderCol);
                 cairo_set_line_width(cr, 0.65);
             }
+            cairo_stroke(cr);
+
+            drawQuadPath(cr, kTL, kTR, kBR, kBL);
+            setCol(cr, shades.top);
+            cairo_fill(cr);
+            // Light catching the back edge of the top face.
+            cairo_move_to(cr, kTL.x + 0.4, kTL.y + 0.35);
+            cairo_line_to(cr, kTR.x - 0.4, kTR.y + 0.35);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, shades.highlight);
+            cairo_set_line_width(cr, 0.55);
             cairo_stroke(cr);
 
             // Under-key bloom where the beam is hottest, so the light spills between caps.
@@ -1759,9 +1796,9 @@ private:
                         // The spacebar sits right under the cat: its legs hide the middle, and an
                         // unlabeled visible end looked like an odd blank patch beside the cat.
                         // Label the end that stays visible instead.
-                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (sv0 + sv1) * 0.5f);
+                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (tv0 + tv1) * 0.5f);
                         cx = sp.x;
-                        cy = sp.y + dy;
+                        cy = sp.y;
                     }
                     if (cap.isAmberAccent) {
                         if (kbSkin.accent.luminance() >= 0.45) {

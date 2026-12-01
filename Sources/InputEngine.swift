@@ -354,10 +354,9 @@ final class InputEngine {
                     tapPressedKeys.remove(key)
                     keyDownTimes.removeValue(forKey: key)
                 }
+                // Released silently: onKeyUp is reserved for real releases (it drives the
+                // key-release sound), and a stuck key's real release already went unseen.
                 recomputeUnifiedKeys()
-                for key in stale {
-                    onKeyUp?(key)
-                }
             }
         }
 
@@ -377,15 +376,12 @@ final class InputEngine {
     }
 
     func resetAllKeys() {
-        let prev = activeKeys
+        // Silent reset (no onKeyUp burst): see the stuck-key path above.
         hidPressedKeys.removeAll()
         tapPressedKeys.removeAll()
         keyDownTimes.removeAll()
         pressedOrder.removeAll()
         recomputeUnifiedKeys()
-        for key in prev {
-            onKeyUp?(key)
-        }
         if leftMouseDown { updateMouseButton(0, isDown: false) }
         if rightMouseDown { updateMouseButton(1, isDown: false) }
         if otherMouseDown { updateMouseButton(2, isDown: false) }

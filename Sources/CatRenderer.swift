@@ -1777,6 +1777,8 @@ enum CatRenderer {
         let projectionT: CGFloat
         let legend: KeyboardBitmap?
         let resting: KeyboardBitmap?
+        // Keyboard-quad bounds of the footprint, for the mechanical top face at any press depth.
+        let su0, su1, sv0, sv1: CGFloat
     }
 
     private struct MarqueeCycleKey: Equatable {
@@ -1904,7 +1906,7 @@ enum CatRenderer {
         let bl = KeyboardLayout.screenQuadPoint(su: -0.016, sv: 1.04)
         let br = KeyboardLayout.screenQuadPoint(su: 1.016, sv: 1.04)
 
-        let caseDepth: CGFloat = 4.5
+        let caseDepth: CGFloat = 6.0  // deeper case reads as a chunky mechanical board
 
         let shadowPath = roundedQuadPath(
             tl: CGPoint(x: tl.x, y: tl.y + caseDepth + 2),
@@ -1982,12 +1984,14 @@ enum CatRenderer {
                 let isSpace = cap.key == .space
                 let legend = isSpace ? "space" : keycapLegend(cap.key)
                 if !legend.isEmpty {
-                    var labelCenter = center
+                    var labelCenter = keycapTopCenter(su0: su0, su1: su1, sv0: sv0, sv1: sv1, press: 0)
                     if isSpace {
                         // The spacebar sits right under the cat: its legs hide the middle, and an
                         // unlabeled visible end looked like an odd blank patch beside the cat.
                         // Label the end that stays visible instead.
-                        labelCenter = KeyboardLayout.screenQuadPoint(su: su0 + (su1 - su0) * 0.82, sv: (sv0 + sv1) * 0.5)
+                        let ki = keycapInset(0)
+                        labelCenter = KeyboardLayout.screenQuadPoint(su: su0 + (su1 - su0) * 0.82,
+                                                                     sv: ((sv0 + ki.top) + (sv1 - ki.bottom)) * 0.5)
                     }
                     let textColor: NSColor
                     if cap.isAmberAccent {
@@ -2024,13 +2028,15 @@ enum CatRenderer {
             }
             let restingBounds = legendBitmap.map { keyBounds.union($0.bounds) } ?? keyBounds
             let resting = KeyboardBitmap(bounds: restingBounds, scale: style.scale) { ctx in
-                drawKeycap(in: ctx, path: kPath, fill: fill.cgColor, border: border)
+                drawMechanicalKeycap(in: ctx, footprint: kPath, su0: su0, su1: su1, sv0: sv0, sv1: sv1,
+                                     fill: RGBAColor(fill), press: 0, stroke: border, strokeWidth: 0.65)
                 legendBitmap?.draw(in: ctx)
             }
             let projT = max(0, min(1, ((center.x - tl.x) * deckDX + (center.y - tl.y) * deckDY) / deckLenSq))
             return KeyboardKeyArtwork(key: cap.key, center: center, path: kPath, erasePath: erasePath,
                                       fill: fill, fillRGBA: RGBAColor(fill), border: border,
-                                      projectionT: projT, legend: legendBitmap, resting: resting)
+                                      projectionT: projT, legend: legendBitmap, resting: resting,
+                                      su0: su0, su1: su1, sv0: sv0, sv1: sv1)
         }
 
         let legends: KeyboardBitmap? = style.showLegends
@@ -2061,7 +2067,6 @@ enum CatRenderer {
             return
         }
 
-        let pressDepth = glow * 1.9
         let illumination = backlight?.wave(at: key.projectionT) ?? 0
         var rgba = key.fillRGBA
         if let backlight, illumination > 0.015 {
@@ -2072,21 +2077,16 @@ enum CatRenderer {
             rgba = rgba.blended(with: glowRGBA, t: glow * 0.55)
         }
 
-        ctx.saveGState()
-        if pressDepth != 0 {
-            ctx.translateBy(x: 0, y: pressDepth)
-        }
-        ctx.setFillColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: rgba.a)
+        // Mechanical keycap: only the top face travels; the skirt stays on the plate.
         if let backlight, illumination > 0.10 {
             let bAlpha = illumination * 215.0 / 255.0
-            ctx.setStrokeColor(red: backlight.rgba.r, green: backlight.rgba.g, blue: backlight.rgba.b, alpha: bAlpha)
-            ctx.setLineWidth(1.0)
+            let stroke = CGColor(red: backlight.rgba.r, green: backlight.rgba.g, blue: backlight.rgba.b, alpha: bAlpha)
+            drawMechanicalKeycap(in: ctx, footprint: key.path, su0: key.su0, su1: key.su1, sv0: key.sv0, sv1: key.sv1,
+                                 fill: rgba, press: glow, stroke: stroke, strokeWidth: 1.0)
         } else {
-            ctx.setStrokeColor(key.border)
-            ctx.setLineWidth(0.65)
+            drawMechanicalKeycap(in: ctx, footprint: key.path, su0: key.su0, su1: key.su1, sv0: key.sv0, sv1: key.sv1,
+                                 fill: rgba, press: glow, stroke: key.border, strokeWidth: 0.65)
         }
-        ctx.addPath(key.path)
-        ctx.drawPath(using: .fillStroke)
 
         if let backlight, illumination > 0.45 {
             ctx.saveGState()
@@ -2097,19 +2097,72 @@ enum CatRenderer {
                            color: backlight.color.withAlphaComponent(bloom * 135.0 / 255.0))
             ctx.restoreGState()
         }
-        if drawLegend {
-            key.legend?.draw(in: ctx)
+        if drawLegend, let legend = key.legend {
+            // Legends ride on the top face as it sinks.
+            let rest = keycapTopCenter(su0: key.su0, su1: key.su1, sv0: key.sv0, sv1: key.sv1, press: 0)
+            let now = keycapTopCenter(su0: key.su0, su1: key.su1, sv0: key.sv0, sv1: key.sv1, press: glow)
+            ctx.saveGState()
+            ctx.translateBy(x: now.x - rest.x, y: now.y - rest.y)
+            legend.draw(in: ctx)
+            ctx.restoreGState()
         }
-        ctx.restoreGState()
     }
 
-    private static func drawKeycap(in ctx: CGContext, path: CGPath, fill: CGColor, border: CGColor,
-                                   borderWidth: CGFloat = 0.65) {
-        ctx.setFillColor(fill)
-        ctx.setStrokeColor(border)
-        ctx.setLineWidth(borderWidth)
-        ctx.addPath(path)
+    // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
+
+    /// Insets of the keycap top face inside its footprint, in keyboard quad units (su / sv).
+    private struct KeycapInset { let side, top, bottom: CGFloat }
+
+    private static func keycapInset(_ press: CGFloat) -> KeycapInset {
+        // Resting: 0.5 px back, ~2 px front wall. Fully pressed the top travels ~1.4 px down.
+        let travel = max(0, min(1, press)) * 0.032
+        return KeycapInset(side: 0.0042, top: 0.012 + travel, bottom: 0.046 - travel)
+    }
+
+    private static func keycapTopQuad(su0: CGFloat, su1: CGFloat, sv0: CGFloat, sv1: CGFloat,
+                                      press: CGFloat) -> (tl: CGPoint, tr: CGPoint, br: CGPoint, bl: CGPoint) {
+        let ki = keycapInset(press)
+        let tv0 = sv0 + ki.top, tv1 = sv1 - ki.bottom
+        return (KeyboardLayout.screenQuadPoint(su: su0 + ki.side, sv: tv0),
+                KeyboardLayout.screenQuadPoint(su: su1 - ki.side, sv: tv0),
+                KeyboardLayout.screenQuadPoint(su: su1 - ki.side, sv: tv1),
+                KeyboardLayout.screenQuadPoint(su: su0 + ki.side, sv: tv1))
+    }
+
+    private static func keycapTopCenter(su0: CGFloat, su1: CGFloat, sv0: CGFloat, sv1: CGFloat,
+                                        press: CGFloat) -> CGPoint {
+        let q = keycapTopQuad(su0: su0, su1: su1, sv0: sv0, sv1: sv1, press: press)
+        return CGPoint(x: (q.tl.x + q.tr.x + q.br.x + q.bl.x) * 0.25,
+                       y: (q.tl.y + q.tr.y + q.br.y + q.bl.y) * 0.25)
+    }
+
+    /// Footprint filled as the darker skirt (side walls), inset top face on it, light on its back edge.
+    private static func drawMechanicalKeycap(in ctx: CGContext, footprint: CGPath,
+                                             su0: CGFloat, su1: CGFloat, sv0: CGFloat, sv1: CGFloat,
+                                             fill: RGBAColor, press: CGFloat,
+                                             stroke: CGColor, strokeWidth: CGFloat) {
+        let lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b
+        let dark = lum < 0.45
+        // Dark caps get a slightly lifted top so the step stays visible.
+        let top = dark ? fill.blended(with: RGBAColor(r: 1, g: 1, b: 1, a: fill.a), t: 0.10) : fill
+        let skirt = fill.blended(with: RGBAColor(r: 0, g: 0, b: 0, a: fill.a), t: dark ? 0.30 : 0.24)
+
+        ctx.setFillColor(red: skirt.r, green: skirt.g, blue: skirt.b, alpha: fill.a)
+        ctx.setStrokeColor(stroke)
+        ctx.setLineWidth(strokeWidth)
+        ctx.addPath(footprint)
         ctx.drawPath(using: .fillStroke)
+
+        let q = keycapTopQuad(su0: su0, su1: su1, sv0: sv0, sv1: sv1, press: press)
+        ctx.setFillColor(red: top.r, green: top.g, blue: top.b, alpha: fill.a)
+        ctx.addPath(roundedQuadPath(tl: q.tl, tr: q.tr, br: q.br, bl: q.bl, radius: 1.2))
+        ctx.fillPath()
+
+        ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: dark ? 0.16 : 0.55)
+        ctx.setLineWidth(0.55)
+        ctx.move(to: CGPoint(x: q.tl.x + 0.4, y: q.tl.y + 0.35))
+        ctx.addLine(to: CGPoint(x: q.tr.x - 0.4, y: q.tr.y + 0.35))
+        ctx.strokePath()
     }
 
     private struct KeyboardMarquee {
