@@ -59,6 +59,11 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "../../shared/MusicPlayers.hpp"
+
+#ifndef AUDCLNT_S_NO_SINGLE_PROCESS
+#define AUDCLNT_S_NO_SINGLE_PROCESS static_cast<HRESULT>(0x0889000DL)
+#endif
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -1377,8 +1382,33 @@ void recoverAfterSystemEvent(AppState& app) {
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
 }
 
-/// Detect audible playback on an unmuted render endpoint with an active application session.
-static bool isSystemAudioPlaying() {
+/// Resolve the lowercase-ready UTF-8 executable basename for `pid` (e.g. "cloudmusic.exe").
+/// Returns empty string if the process cannot be queried or has exited.
+static std::string queryProcessExeBasenameUtf8(DWORD pid) {
+    if (pid == 0) return {};
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return {};
+    wchar_t pathBuf[MAX_PATH * 2] = {};
+    DWORD pathLen = static_cast<DWORD>(std::size(pathBuf));
+    const BOOL ok = QueryFullProcessImageNameW(hProc, 0, pathBuf, &pathLen);
+    CloseHandle(hProc);
+    if (!ok || pathLen == 0) return {};
+    std::wstring full(pathBuf, pathLen);
+    const size_t sep = full.find_last_of(L"\\/");
+    const std::wstring base = (sep == std::wstring::npos) ? full : full.substr(sep + 1);
+    if (base.empty()) return {};
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, base.data(), static_cast<int>(base.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string utf8(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, base.data(), static_cast<int>(base.size()),
+                        utf8.data(), needed, nullptr, nullptr);
+    return utf8;
+}
+
+/// Detect audible playback strictly from a trusted dedicated music player session on an unmuted
+/// render endpoint. Always excludes KuroCat itself, system sounds, and arbitrary audio apps.
+static bool isTrustedMusicAppPlaying() {
     IMMDeviceEnumerator* enumerator = nullptr;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                   __uuidof(IMMDeviceEnumerator), (void**)&enumerator);
@@ -1404,6 +1434,7 @@ static bool isSystemAudioPlaying() {
         return false;
     }
 
+    const DWORD ownPid = GetCurrentProcessId();
     UINT devCount = 0;
     collection->GetCount(&devCount);
     bool found = false;
@@ -1428,15 +1459,6 @@ static bool isSystemAudioPlaying() {
             continue;
         }
 
-        // Browser and offloaded audio may only appear on the endpoint meter.
-        bool endpointAudible = false;
-        IAudioMeterInformation* epMeter = nullptr;
-        if (SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, (void**)&epMeter)) && epMeter) {
-            float peak = 0.0f;
-            endpointAudible = SUCCEEDED(epMeter->GetPeakValue(&peak)) && peak > 0.00015f;
-            epMeter->Release();
-        }
-
         IAudioSessionManager2* mgr = nullptr;
         if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr)) && mgr) {
             IAudioSessionEnumerator* sessionEnum = nullptr;
@@ -1448,32 +1470,40 @@ static bool isSystemAudioPlaying() {
                     if (FAILED(sessionEnum->GetSession(i, &ctrl)) || !ctrl) continue;
                     AudioSessionState st = AudioSessionStateInactive;
                     if (SUCCEEDED(ctrl->GetState(&st)) && st == AudioSessionStateActive) {
-                        bool isSystemSound = false;
+                        bool isTrustedPlayer = false;
                         IAudioSessionControl2* ctrl2 = nullptr;
                         if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2)) && ctrl2) {
-                            if (ctrl2->IsSystemSoundsSession() == S_OK) isSystemSound = true;
+                            const bool isSys = (ctrl2->IsSystemSoundsSession() == S_OK);
+                            DWORD pid = 0;
+                            const HRESULT pidHr = ctrl2->GetProcessId(&pid);
+                            if (!isSys && SUCCEEDED(pidHr) && pidHr != AUDCLNT_S_NO_SINGLE_PROCESS &&
+                                pid != 0 && pid != ownPid) {
+                                const std::string exeName = queryProcessExeBasenameUtf8(pid);
+                                isTrustedPlayer = kuro_music::isTrustedWindowsMusicExe(exeName);
+                            }
                             ctrl2->Release();
                         }
-                        bool sessionMuted = false;
-                        float sessionVolume = 1.0f;
-                        ISimpleAudioVolume* sVol = nullptr;
-                        if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sVol)) && sVol) {
-                            BOOL sm = FALSE;
-                            if (SUCCEEDED(sVol->GetMute(&sm)) && sm) sessionMuted = true;
-                            float sv = 1.0f;
-                            if (SUCCEEDED(sVol->GetMasterVolume(&sv))) sessionVolume = sv;
-                            sVol->Release();
-                        }
-                        if (!isSystemSound && !sessionMuted && sessionVolume > 0.001f) {
-                            float sessionPeak = 0.0f;
-                            bool sessionAudible = false;
-                            IAudioMeterInformation* sMeter = nullptr;
-                            if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&sMeter)) && sMeter) {
-                                sessionAudible = SUCCEEDED(sMeter->GetPeakValue(&sessionPeak)) && sessionPeak > 0.0001f;
-                                sMeter->Release();
+                        if (isTrustedPlayer) {
+                            bool sessionMuted = false;
+                            float sessionVolume = 1.0f;
+                            ISimpleAudioVolume* sVol = nullptr;
+                            if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sVol)) && sVol) {
+                                BOOL sm = FALSE;
+                                if (SUCCEEDED(sVol->GetMute(&sm)) && sm) sessionMuted = true;
+                                float sv = 1.0f;
+                                if (SUCCEEDED(sVol->GetMasterVolume(&sv))) sessionVolume = sv;
+                                sVol->Release();
                             }
-                            // An active session can keep submitting silence indefinitely.
-                            found = sessionAudible || endpointAudible;
+                            if (!sessionMuted && sessionVolume > 0.001f) {
+                                float sessionPeak = 0.0f;
+                                IAudioMeterInformation* sMeter = nullptr;
+                                if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&sMeter)) && sMeter) {
+                                    if (SUCCEEDED(sMeter->GetPeakValue(&sessionPeak)) && sessionPeak > 0.0001f) {
+                                        found = true;
+                                    }
+                                    sMeter->Release();
+                                }
+                            }
                         }
                     }
                     ctrl->Release();
@@ -3226,7 +3256,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 } else if (id == ID_TABLET_COMBO && sel <= 2) {
                     app->settings.tabletMode = sel;
                     app->settings.saveToRegistry();
-                } else if (id == ID_KEY_SOUND_COMBO && sel >= 0 && sel <= 3) {
+                } else if (id == ID_KEY_SOUND_COMBO && sel >= 0 && sel <= 4) {
                     app->settings.keySoundProfile = sel;
                     app->settings.saveToRegistry();
                     app->keySound.configure(app->settings.keySoundProfile, app->settings.keySoundVolume);
@@ -3626,8 +3656,9 @@ void showSettingsWindow(AppState& app) {
         HWND soundCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 220, 140, ID_KEY_SOUND_COMBO);
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"红轴（线性 · 沉稳）", L"Linear (Red Switch)", L"Линейные (красные)"));
-        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"茶轴（段落 · 柔和）", L"Tactile (Brown Switch)", L"Тактильные (коричневые)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"茶轴（段落 · 温润）", L"Tactile (Brown Switch)", L"Тактильные (коричневые)"));
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"青轴（清脆 · 咔哒）", L"Clicky (Blue Switch)", L"Кликающие (синие)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"麻将音（厚润 · 咯哒）", L"Mahjong (Marbly Thock)", L"Маджонг (гулкий клик)"));
         HWND volCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 370, y, 114, 160, ID_KEY_SOUND_VOLUME_COMBO);
         for (int i = 0; i < kKeySoundVolumeSteps; ++i) {
             const std::wstring item = std::wstring(tr(L"音量 ", L"Volume ", L"Громкость ")) +
@@ -5952,10 +5983,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         while (!app.audioThreadStop.load(std::memory_order_relaxed)) {
             if (app.audioPollingEnabled.load(std::memory_order_relaxed)) {
                 double t = nowSeconds();
-                if (isSystemAudioPlaying()) {
+                if (isTrustedMusicAppPlaying()) {
                     if (sustainedSince == 0.0) sustainedSince = t;
                     lastPlayingSeen = t;
-                    if ((t - sustainedSince) >= 1.2) {
+                    if ((t - sustainedSince) >= 0.8) {
                         app.audioSustainedPlaying.store(true, std::memory_order_relaxed);
                     }
                 } else {

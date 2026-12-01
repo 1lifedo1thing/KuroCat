@@ -333,7 +333,7 @@ final class CatSettings {
         tailEasterEgg = d.object(forKey: "KuroCat.TailEasterEgg") as? Bool ?? true
         keyboardMarquee = d.object(forKey: "KuroCat.KeyboardMarquee") as? Bool ?? true
         marqueeMode = KeyboardMarqueeMode(rawValue: d.object(forKey: "KuroCat.MarqueeMode") as? Int ?? 3) ?? .all
-        keySoundProfile = max(0, min(3, d.object(forKey: "KuroCat.KeySoundProfile") as? Int ?? 0))
+        keySoundProfile = max(0, min(4, d.object(forKey: "KuroCat.KeySoundProfile") as? Int ?? 0))
         keySoundVolume = max(0, min(100, d.object(forKey: "KuroCat.KeySoundVolume") as? Int ?? 60))
         purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
         purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))

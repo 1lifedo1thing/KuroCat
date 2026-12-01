@@ -47,7 +47,7 @@ struct CatSettings {
     bool footEasterEgg = true;
     bool tailEasterEgg = true;
     bool keyboardMarquee = true;
-    int keySoundProfile = 0; // keysound::Profile: 0 = off, 1 = linear, 2 = tactile, 3 = clicky
+    int keySoundProfile = 0; // keysound::Profile: 0 = off, 1 = linear, 2 = tactile, 3 = clicky, 4 = mahjong
     int keySoundVolume = 60; // 0..100
     int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep (default), 2 = always
     int purrVolume = 55;     // 0..100
@@ -120,7 +120,7 @@ struct CatSettings {
                 else if (k == "footEasterEgg") footEasterEgg = (std::stoi(v) != 0);
                 else if (k == "tailEasterEgg") tailEasterEgg = (std::stoi(v) != 0);
                 else if (k == "keyboardMarquee") keyboardMarquee = (std::stoi(v) != 0);
-                else if (k == "keySoundProfile") keySoundProfile = std::clamp(std::stoi(v), 0, 3);
+                else if (k == "keySoundProfile") keySoundProfile = std::clamp(std::stoi(v), 0, 4);
                 else if (k == "keySoundVolume") keySoundVolume = std::clamp(std::stoi(v), 0, 100);
                 else if (k == "purrMode") purrMode = std::clamp(std::stoi(v), 0, 2);
                 else if (k == "purrVolume") purrVolume = std::clamp(std::stoi(v), 0, 100);

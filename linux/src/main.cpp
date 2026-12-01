@@ -28,6 +28,7 @@
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "../../shared/MusicPlayers.hpp"
 
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -2342,11 +2343,12 @@ static void showSettingsWindow() {
         gtk_widget_set_hexpand(app.setKeySoundCombo, TRUE);
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("关闭", "Off", "Выкл."));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("红轴（线性 · 沉稳）", "Linear (Red Switch)", "Линейные (красные)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("茶轴（段落 · 柔和）", "Tactile (Brown Switch)", "Тактильные (коричневые)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("茶轴（段落 · 温润）", "Tactile (Brown Switch)", "Тактильные (коричневые)"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("麻将音（厚润 · 咯哒）", "Mahjong (Marbly Thock)", "Маджонг (гулкий клик)"));
         g_signal_connect(app.setKeySoundCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
-            g_app->settings.keySoundProfile = std::clamp((int)gtk_combo_box_get_active(cb), 0, 3);
+            g_app->settings.keySoundProfile = std::clamp((int)gtk_combo_box_get_active(cb), 0, 4);
             g_app->settings.save();
             g_app->keySound.configure(g_app->settings.keySoundProfile, g_app->settings.keySoundVolume);
             g_app->keySound.preview();
@@ -3128,43 +3130,24 @@ static gboolean onWindowStateEvent(GtkWidget*, GdkEventWindowState* ev, gpointer
     return FALSE;
 }
 
-/// Fast, zero-dependency fallback for browsers & video players that do not expose MPRIS:
-/// checks ALSA/PipeWire playback PCM subdevices (/proc/asound/card*/pcm*p/sub*/status) for RUNNING state.
-static bool isAlsaPlaybackRunning() {
-    DIR* asound = opendir("/proc/asound");
-    if (!asound) return false;
-    bool running = false;
-    struct dirent* cardEnt = nullptr;
-    while (!running && (cardEnt = readdir(asound)) != nullptr) {
-        if (std::strncmp(cardEnt->d_name, "card", 4) != 0) continue;
-        std::string cardPath = std::string("/proc/asound/") + cardEnt->d_name;
-        DIR* cardDir = opendir(cardPath.c_str());
-        if (!cardDir) continue;
-        struct dirent* pcmEnt = nullptr;
-        while (!running && (pcmEnt = readdir(cardDir)) != nullptr) {
-            size_t len = std::strlen(pcmEnt->d_name);
-            // Match playback streams only: pcm*p (excludes capture streams pcm*c)
-            if (len < 5 || std::strncmp(pcmEnt->d_name, "pcm", 3) != 0 || pcmEnt->d_name[len - 1] != 'p') continue;
-            std::string pcmPath = cardPath + "/" + pcmEnt->d_name;
-            DIR* pcmDir = opendir(pcmPath.c_str());
-            if (!pcmDir) continue;
-            struct dirent* subEnt = nullptr;
-            while (!running && (subEnt = readdir(pcmDir)) != nullptr) {
-                if (std::strncmp(subEnt->d_name, "sub", 3) != 0) continue;
-                std::ifstream st(pcmPath + "/" + subEnt->d_name + "/status");
-                std::string line;
-                if (std::getline(st, line) && line.find("RUNNING") != std::string::npos) {
-                    running = true;
-                }
-            }
-            closedir(pcmDir);
-        }
-        closedir(cardDir);
+static std::string readLinuxProcBasename(uint32_t pid) {
+    if (pid == 0) return {};
+    char exePath[PATH_MAX] = {};
+    const std::string linkPath = "/proc/" + std::to_string(pid) + "/exe";
+    const ssize_t n = readlink(linkPath.c_str(), exePath, sizeof(exePath) - 1);
+    if (n > 0) {
+        exePath[n] = '\0';
+        const char* slash = std::strrchr(exePath, '/');
+        return slash ? std::string(slash + 1) : std::string(exePath);
     }
-    closedir(asound);
-    return running;
+    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+    std::string line;
+    if (std::getline(comm, line)) return line;
+    return {};
 }
 
+/// Detect playback strictly from a trusted dedicated music player exposing MPRIS over D-Bus.
+/// Excludes KuroCat itself and never falls back to whole-device ALSA/PipeWire occupancy.
 static bool isMprisMusicPlaying() {
     static GDBusConnection* bus = nullptr;
     if (!bus) {
@@ -3180,6 +3163,7 @@ static bool isMprisMusicPlaying() {
     if (err) { g_error_free(err); return false; }
     if (!namesVar) return false;
 
+    const uint32_t ownPid = static_cast<uint32_t>(getpid());
     bool playing = false;
     GVariantIter* iter = nullptr;
     g_variant_get(namesVar, "(as)", &iter);
@@ -3187,6 +3171,49 @@ static bool isMprisMusicPlaying() {
     while (iter && g_variant_iter_loop(iter, "&s", &name)) {
         if (playing) continue;
         if (!name || std::strncmp(name, "org.mpris.MediaPlayer2.", 23) != 0) continue;
+
+        uint32_t ownerPid = 0;
+        {
+            GError* pidErr = nullptr;
+            GVariant* pidVar = g_dbus_connection_call_sync(
+                bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID", g_variant_new("(s)", name),
+                G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &pidErr);
+            if (pidErr) {
+                g_error_free(pidErr);
+            } else if (pidVar) {
+                g_variant_get(pidVar, "(u)", &ownerPid);
+                g_variant_unref(pidVar);
+            }
+        }
+        if (ownerPid != 0 && ownerPid == ownPid) continue;
+
+        std::string desktopEntry;
+        {
+            GError* dErr = nullptr;
+            GVariant* dProp = g_dbus_connection_call_sync(
+                bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
+                g_variant_new("(ss)", "org.mpris.MediaPlayer2", "DesktopEntry"),
+                G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &dErr);
+            if (dErr) {
+                g_error_free(dErr);
+            } else if (dProp) {
+                GVariant* inner = nullptr;
+                g_variant_get(dProp, "(v)", &inner);
+                if (inner) {
+                    if (g_variant_is_of_type(inner, G_VARIANT_TYPE_STRING)) {
+                        const gchar* s = g_variant_get_string(inner, nullptr);
+                        if (s) desktopEntry = s;
+                    }
+                    g_variant_unref(inner);
+                }
+                g_variant_unref(dProp);
+            }
+        }
+
+        const std::string procName = readLinuxProcBasename(ownerPid);
+        if (!kuro_music::isTrustedLinuxMprisPlayer(name, desktopEntry, procName)) continue;
+
         GError* pErr = nullptr;
         GVariant* prop = g_dbus_connection_call_sync(
             bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
@@ -3219,22 +3246,21 @@ static std::thread g_musicPollerThread;
 static void startMusicPoller() {
     if (g_musicPollerRunning.exchange(true)) return;
     g_musicPollerThread = std::thread([]() {
-        double audioSustainedSince = 0.0;
+        double lastPlayingSeen = 0.0;
         while (g_musicPollerRunning.load()) {
             if (!g_musicCheckEnabled.load()) {
-                audioSustainedSince = 0.0;
+                lastPlayingSeen = 0.0;
                 g_musicPlayingCached.store(false);
             } else {
-                double now = nowSeconds();
+                const double now = nowSeconds();
                 if (isMprisMusicPlaying()) {
-                    audioSustainedSince = now - 2.0;
+                    lastPlayingSeen = now;
                     g_musicPlayingCached.store(true);
-                } else if (isAlsaPlaybackRunning()) {
-                    if (audioSustainedSince == 0.0) audioSustainedSince = now;
-                    g_musicPlayingCached.store((now - audioSustainedSince) >= 1.2);
                 } else {
-                    audioSustainedSince = 0.0;
-                    g_musicPlayingCached.store(false);
+                    const bool wasPlaying = g_musicPlayingCached.load();
+                    if (!wasPlaying || (now - lastPlayingSeen) >= 1.8) {
+                        g_musicPlayingCached.store(false);
+                    }
                 }
             }
             for (int i = 0; i < 9 && g_musicPollerRunning.load(); ++i) {

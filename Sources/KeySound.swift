@@ -7,7 +7,7 @@ import os
 
 /// Persisted as an Int ("KuroCat.KeySoundProfile"); keep the raw values stable.
 enum KeySoundProfile: Int, CaseIterable {
-    case off = 0, linear, tactile, clicky
+    case off = 0, linear, tactile, clicky, mahjong
 }
 
 /// Persisted as an Int ("KuroCat.PurrMode"); keep the raw values stable.
@@ -25,97 +25,143 @@ private struct KeySoundRng {
     mutating func bipolar() -> Float { uniform() * 2 - 1 }
 }
 
-/// One percussive layer: band-limited noise plus a decaying sine, starting at `at` seconds.
-private struct KeySoundLayer {
-    let at, noiseAmp, noiseLow, noiseHigh, noiseTau, toneAmp, toneHz, toneTau: Float
-    init(_ at: Float, _ noiseAmp: Float, _ noiseLow: Float, _ noiseHigh: Float, _ noiseTau: Float,
-         _ toneAmp: Float, _ toneHz: Float, _ toneTau: Float) {
-        self.at = at; self.noiseAmp = noiseAmp; self.noiseLow = noiseLow; self.noiseHigh = noiseHigh
-        self.noiseTau = noiseTau; self.toneAmp = toneAmp; self.toneHz = toneHz; self.toneTau = toneTau
+/// Damped modal resonance oscillator with smooth attack:
+///   y(t) = amp * (1 - exp(-t / attack)) * exp(-t / tau) * sin(2*pi*freq*t)
+private struct KeySoundMode {
+    let at, freq, amp, tau, attack: Float
+    init(_ at: Float, _ freq: Float, _ amp: Float, _ tau: Float, _ attack: Float) {
+        self.at = at; self.freq = freq; self.amp = amp; self.tau = tau; self.attack = attack
+    }
+}
+
+/// Short band-limited impact micro-transient (0.3-0.8 ms, not full-tail white noise).
+private struct KeySoundImpact {
+    let at, amp, lowHz, highHz, tau: Float
+    init(_ at: Float, _ amp: Float, _ lowHz: Float, _ highHz: Float, _ tau: Float) {
+        self.at = at; self.amp = amp; self.lowHz = lowHz; self.highHz = highHz; self.tau = tau
     }
 }
 
 enum KeySoundSynth {
     static let sampleRate = 48000
 
-    private static func addLayer(_ out: inout [Float], _ l: KeySoundLayer, _ rng: inout KeySoundRng) {
+    private static func addMode(_ out: inout [Float], _ m: KeySoundMode) {
+        guard m.amp > 0, m.freq > 0, m.tau > 0 else { return }
         let sr = Float(sampleRate)
-        let start = Int(l.at * sr)
-        let aLow = 1 - exp(-2 * Float.pi * l.noiseLow / sr)
-        let aHigh: Float = l.noiseHigh > 0 ? 1 - exp(-2 * Float.pi * l.noiseHigh / sr) : 0
-        var lp: Float = 0
-        var hpState: Float = 0
+        let start = Int(m.at * sr)
         guard start < out.count else { return }
+        let invTau = 1 / m.tau
+        let invAtk: Float = m.attack > 1e-6 ? (1 / m.attack) : 0
+        let omega = 2 * Float.pi * m.freq
         for i in start..<out.count {
             let t = Float(i - start) / sr
-            var v: Float = 0
-            let nEnv = exp(-t / l.noiseTau)
-            if l.noiseAmp > 0 && nEnv > 1e-4 {
-                lp += aLow * (rng.bipolar() - lp)
-                var x = lp
-                if aHigh > 0 {
-                    hpState += aHigh * (x - hpState)
-                    x -= hpState
-                }
-                v += l.noiseAmp * nEnv * x
-            }
-            let tEnv = exp(-t / l.toneTau)
-            if l.toneAmp > 0 && tEnv > 1e-4 {
-                v += l.toneAmp * tEnv * sin(2 * Float.pi * l.toneHz * t)
-            }
-            out[i] += v
+            let decay = exp(-t * invTau)
+            if decay < 1e-4 { break }
+            let atk: Float = invAtk > 0 ? (1 - exp(-t * invAtk)) : 1
+            out[i] += m.amp * atk * decay * sin(omega * t)
         }
     }
 
-    /// One press (down) or release (up) clip. `wide` = space / enter / shift / backspace / caps lock.
+    private static func addImpact(_ out: inout [Float], _ imp: KeySoundImpact, _ rng: inout KeySoundRng) {
+        guard imp.amp > 0, imp.tau > 0 else { return }
+        let sr = Float(sampleRate)
+        let start = Int(imp.at * sr)
+        guard start < out.count else { return }
+        let aLow = 1 - exp(-2 * Float.pi * imp.lowHz / sr)
+        let aHigh: Float = imp.highHz > 0 ? (1 - exp(-2 * Float.pi * imp.highHz / sr)) : 0
+        let invTau = 1 / imp.tau
+        var lp: Float = 0
+        var hpState: Float = 0
+        for i in start..<out.count {
+            let t = Float(i - start) / sr
+            let env = exp(-t * invTau)
+            if env < 1e-4 { break }
+            lp += aLow * (rng.bipolar() - lp)
+            var x = lp
+            if aHigh > 0 {
+                hpState += aHigh * (x - hpState)
+                x -= hpState
+            }
+            out[i] += imp.amp * env * x
+        }
+    }
+
+    /// One press (down) or release (up) clip using damped modal cavity synthesis and
+    /// ceiling-only gain (no upward peak normalization that would boost noise floor).
+    /// `wide` = space / enter / shift / backspace / caps lock.
     static func synthesize(_ profile: KeySoundProfile, down: Bool, wide: Bool, seed: UInt32) -> [Float] {
         if profile == .off { return [] }
         let rngSeed = seed &* 4 &+ (down ? 0 : 1) &+ (wide ? 2 : 0) &+ UInt32(profile.rawValue) &* 977
         var rng = KeySoundRng(rngSeed)
-        let pitch = 1 + 0.07 * rng.bipolar()   // ±7 % so fast typing isn't a machine gun
-        let level = 1 + 0.10 * rng.bipolar()
-        let body: Float = (wide ? 150 : 230) * pitch
-        let duration: Float = down ? (wide ? 0.13 : 0.085) : (wide ? 0.09 : 0.06)
+        let pitchJitter: Float = (profile == .mahjong) ? 0.028 : 0.035
+        let pitch = (1 + pitchJitter * rng.bipolar()) * (wide ? 0.88 : 1.0)
+        let level = (1 + 0.06 * rng.bipolar()) * (wide ? 0.95 : 1.0)
+        let duration: Float = down ? (wide ? 0.085 : 0.075) : (wide ? 0.065 : 0.055)
         var out = [Float](repeating: 0, count: Int(duration * Float(sampleRate)))
 
-        var layers: [KeySoundLayer] = []
+        let relAmp: Float = down ? 1.0 : 0.45
+        let relFreq: Float = down ? 1.0 : 1.08
+        let relTau: Float = down ? 1.0 : 0.55
+        let fScale = pitch * relFreq
+
+        var modes: [KeySoundMode] = []
+        var impacts: [KeySoundImpact] = []
+
         switch profile {
-        case .linear:   // smooth, deep "thock"
+        case .linear:   // muted, warm low-mid thud
+            modes.append(KeySoundMode(0.000, 190 * fScale, 0.30 * relAmp, 0.018 * relTau, 0.00030))
+            modes.append(KeySoundMode(0.000, 420 * fScale, 0.10 * relAmp, 0.009 * relTau, 0.00030))
+            modes.append(KeySoundMode(0.000, 900 * fScale, 0.025 * relAmp, 0.003 * relTau, 0.00030))
+            impacts.append(KeySoundImpact(0.000, 0.015 * (down ? 1.0 : 0.45), 1200 * pitch, 0, 0.0008 * relTau))
+        case .tactile:  // distinct woody mid-frequency bump, then clean bottom-out
             if down {
-                layers.append(KeySoundLayer(0.000, 0.55, 2400 * pitch, 0, 0.006, 0.38, body, 0.020))
-                layers.append(KeySoundLayer(0.000, 0.00, 0, 0, 0.001, 0.10, 1150 * pitch, 0.004))
+                modes.append(KeySoundMode(0.000, 720 * fScale, 0.18, 0.005, 0.00015))
+                modes.append(KeySoundMode(0.000, 1250 * fScale, 0.07, 0.003, 0.00015))
+                impacts.append(KeySoundImpact(0.000, 0.020, 2600 * pitch, 500, 0.0006))
+                modes.append(KeySoundMode(0.006, 310 * fScale, 0.24, 0.012, 0.00020))
+                modes.append(KeySoundMode(0.006, 950 * fScale, 0.09, 0.006, 0.00020))
+                impacts.append(KeySoundImpact(0.006, 0.012, 1800 * pitch, 200, 0.0005))
             } else {
-                layers.append(KeySoundLayer(0.000, 0.24, 2000 * pitch, 0, 0.004, 0.16, body * 1.15, 0.010))
+                modes.append(KeySoundMode(0.000, 310 * fScale, 0.24 * relAmp, 0.012 * relTau, 0.00020))
+                modes.append(KeySoundMode(0.000, 780 * fScale, 0.12 * relAmp, 0.005 * relTau, 0.00018))
+                impacts.append(KeySoundImpact(0.000, 0.009, 2200 * pitch, 400, 0.0005))
             }
-        case .tactile:  // a soft bump, then bottom-out
+        case .clicky:   // crisp metallic click modes, no harsh 9 kHz broadband hiss
             if down {
-                layers.append(KeySoundLayer(0.000, 0.22, 5200 * pitch, 900, 0.0018, 0.00, 0, 0.001))
-                layers.append(KeySoundLayer(0.009, 0.50, 2800 * pitch, 0, 0.006, 0.34, body * 1.05, 0.018))
+                modes.append(KeySoundMode(0.000, 2900 * fScale, 0.22, 0.0020, 0.00008))
+                modes.append(KeySoundMode(0.000, 4700 * fScale, 0.11, 0.0012, 0.00008))
+                impacts.append(KeySoundImpact(0.000, 0.028, 6500 * pitch, 1800, 0.0004))
+                modes.append(KeySoundMode(0.008, 260 * fScale, 0.24, 0.010, 0.00018))
+                modes.append(KeySoundMode(0.008, 760 * fScale, 0.08, 0.004, 0.00018))
+                impacts.append(KeySoundImpact(0.008, 0.014, 2200 * pitch, 0, 0.0005))
             } else {
-                layers.append(KeySoundLayer(0.000, 0.26, 2400 * pitch, 0, 0.004, 0.16, body * 1.2, 0.010))
+                modes.append(KeySoundMode(0.000, 2900 * fScale, 0.22 * relAmp, 0.0020 * relTau, 0.00008))
+                modes.append(KeySoundMode(0.000, 4700 * fScale, 0.11 * relAmp, 0.0012 * relTau, 0.00008))
+                modes.append(KeySoundMode(0.004, 260 * fScale, 0.18 * relAmp, 0.010 * relTau, 0.00018))
+                impacts.append(KeySoundImpact(0.000, 0.012, 5800 * pitch, 1800, 0.00035))
             }
-        case .clicky:   // sharp click jacket on the way down and back up
-            if down {
-                layers.append(KeySoundLayer(0.000, 0.62, 9000 * pitch, 1800, 0.0014, 0.30, 3900 * pitch, 0.0026))
-                layers.append(KeySoundLayer(0.011, 0.40, 2600 * pitch, 0, 0.005, 0.28, body, 0.016))
-            } else {
-                layers.append(KeySoundLayer(0.000, 0.42, 8000 * pitch, 1600, 0.0012, 0.22, 3300 * pitch, 0.0022))
-                layers.append(KeySoundLayer(0.006, 0.16, 2200 * pitch, 0, 0.004, 0.10, body * 1.2, 0.008))
-            }
+        case .mahjong:  // hollow resonant PBT/POM marbly tile clack, near-zero broadband noise
+            let cavityShift = 1 + 0.04 * rng.bipolar()
+            let mainHz = max(650, min(950, 780 * cavityShift)) * fScale
+            let warmHz = max(280, min(360, 320 * cavityShift)) * fScale
+            modes.append(KeySoundMode(0.000, mainHz, 0.28 * relAmp, 0.012 * relTau, 0.00015))
+            modes.append(KeySoundMode(0.000, warmHz, 0.18 * relAmp, 0.018 * relTau, 0.00015))
+            modes.append(KeySoundMode(0.000, 1450 * fScale, 0.055 * relAmp, 0.004 * relTau, 0.00015))
+            impacts.append(KeySoundImpact(0.000, 0.0025 * (down ? 1.0 : 0.45), 2400 * pitch, 400, 0.0003))
         case .off:
             break
         }
-        if wide && down {
-            // Stabiliser wire settling a moment after the bottom-out.
-            layers.append(KeySoundLayer(0.020, 0.12, 3200 * pitch, 600, 0.004, 0.05, 620 * pitch, 0.012))
-        }
-        for l in layers { addLayer(&out, l, &rng) }
 
-        var peak: Float = 1e-6
-        for s in out { peak = max(peak, abs(s)) }
-        let gain = (down ? 0.85 : 0.55) * level / peak
-        // Short fade-out so clips never end on a click.
-        let fade = min(out.count, sampleRate / 200)
+        for m in modes { addMode(&out, m) }
+        for imp in impacts { addImpact(&out, imp, &rng) }
+
+        var rawPeak: Float = 1e-6
+        for s in out { rawPeak = max(rawPeak, abs(s)) }
+        let baseGain: Float = 0.95 * level
+        let ceiling: Float = down ? 0.36 : 0.18
+        let gain = baseGain * min(1, ceiling / max(1e-6, baseGain * rawPeak))
+        // Short ~4 ms fade-out so clips never end on a click.
+        let fade = min(out.count, sampleRate / 250)
         for i in 0..<out.count {
             var g = gain
             let left = out.count - i
@@ -166,19 +212,22 @@ private struct PurrSynth {
     mutating func setState(targetLevel: Float, volumeGain: Float) {
         target = max(0, min(1, targetLevel))
         gain = max(0, volumeGain)
+        if gain <= 1e-5 { previewRemaining = 0 }
     }
 
     mutating func triggerPreview(volumeGain: Float) {
         gain = max(0, volumeGain)
-        if gain > 0 { previewRemaining = KeySoundSynth.sampleRate * 18 / 10 }
+        if gain > 1e-5 { previewRemaining = KeySoundSynth.sampleRate * 18 / 10 }
+        else { previewRemaining = 0 }
     }
 
     var isActive: Bool {
-        target > 1e-4 || env > 1e-4 || previewRemaining > 0
+        let wantOutput = (target * gain > 1e-5) || (previewRemaining > 0 && gain > 1e-5)
+        return wantOutput || env > 1e-4
     }
 
     mutating func renderAdd(into out: UnsafeMutablePointer<Float>, frames: Int) -> Bool {
-        if !isActive || (gain <= 1e-5 && env <= 1e-4) {
+        if !isActive {
             if previewRemaining > 0 { previewRemaining = max(0, previewRemaining - frames) }
             return false
         }
@@ -328,10 +377,11 @@ final class KeySoundEngine {
         purr.setState(targetLevel: target, volumeGain: purrGain)
         let active = purr.isActive || !voices.isEmpty
         os_unfair_lock_unlock(lock)
-        if active && target > 1e-4 && purrGain > 1e-5 {
+        if active && target * purrGain > 1e-5 {
             stopWork?.cancel()
+            stopWork = nil
             startEngineIfNeeded()
-        } else if !active {
+        } else if engine?.isRunning == true && stopWork == nil {
             scheduleStop()
         }
     }
@@ -349,13 +399,14 @@ final class KeySoundEngine {
         purr.setState(targetLevel: target, volumeGain: purrGain)
         let active = purr.isActive || !voices.isEmpty
         os_unfair_lock_unlock(lock)
-        if target > 1e-4 && purrGain > 1e-5 {
+        let wantPurr = target * purrGain > 1e-5
+        if wantPurr {
             stopWork?.cancel()
             stopWork = nil
             startEngineIfNeeded()
         } else if !active && engine?.isRunning == true && stopWork == nil {
             scheduleStop()
-        } else if active && target <= 1e-4 && engine?.isRunning == true && stopWork == nil {
+        } else if active && !wantPurr && engine?.isRunning == true && stopWork == nil {
             // Let fade-out finish (~220ms) before the 2.0s idle timer checks again.
             scheduleStop()
         }

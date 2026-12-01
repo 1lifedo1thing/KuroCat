@@ -23,10 +23,10 @@ namespace keysound {
 constexpr int kSampleRate = 48000;
 
 // Persisted as an int in every platform's settings: keep the values stable.
-enum class Profile : int { Off = 0, Linear = 1, Tactile = 2, Clicky = 3 };
+enum class Profile : int { Off = 0, Linear = 1, Tactile = 2, Clicky = 3, Mahjong = 4 };
 
 inline Profile profileFromInt(int v) {
-    return (v >= 1 && v <= 3) ? static_cast<Profile>(v) : Profile::Off;
+    return (v >= 1 && v <= 4) ? static_cast<Profile>(v) : Profile::Off;
 }
 
 // Cat purring mode persisted as an int in every platform's settings.
@@ -72,102 +72,152 @@ struct Rng {
     float bipolar() { return uniform() * 2.0f - 1.0f; }  // -1..1
 };
 
-// One percussive layer: band-limited noise plus a decaying sine, starting at `at` seconds.
-struct Layer {
-    float at;         // onset (s)
-    float noiseAmp;   // noise level
-    float noiseLow;   // low-pass corner of the noise (Hz)
-    float noiseHigh;  // high-pass corner of the noise (Hz), 0 = none
-    float noiseTau;   // noise decay (s)
-    float toneAmp;    // sine level
-    float toneHz;     // sine frequency
-    float toneTau;    // sine decay (s)
+// Damped modal resonance oscillator with smooth attack:
+//   y(t) = amp * (1 - exp(-t / attack)) * exp(-t / tau) * sin(2*pi*freq*t)
+struct Mode {
+    float at;      // onset (s)
+    float freq;    // resonance frequency (Hz)
+    float amp;     // relative amplitude
+    float tau;     // decay time constant (s)
+    float attack;  // attack time constant (s)
 };
 
-inline void addLayer(std::vector<float>& out, const Layer& l, Rng& rng) {
+// Short band-limited impact micro-transient (0.3-0.8 ms, not full-tail white noise).
+struct Impact {
+    float at;         // onset (s)
+    float amp;        // noise amplitude
+    float lowHz;      // low-pass corner (Hz)
+    float highHz;     // high-pass corner (Hz), 0 = none
+    float tau;        // noise decay (s)
+};
+
+inline void addMode(std::vector<float>& out, const Mode& m) {
+    if (m.amp <= 0.0f || m.freq <= 0.0f || m.tau <= 0.0f) return;
     const float sr = static_cast<float>(kSampleRate);
-    const int start = static_cast<int>(l.at * sr);
-    const float aLow = 1.0f - std::exp(-2.0f * 3.14159265f * l.noiseLow / sr);
-    const float aHigh = l.noiseHigh > 0 ? 1.0f - std::exp(-2.0f * 3.14159265f * l.noiseHigh / sr) : 0.0f;
-    float lp = 0.0f, hpState = 0.0f;
+    const int start = static_cast<int>(m.at * sr);
     const int n = static_cast<int>(out.size());
+    if (start >= n) return;
+    const float invTau = 1.0f / m.tau;
+    const float invAtk = m.attack > 1e-6f ? (1.0f / m.attack) : 0.0f;
+    const float omega = 2.0f * 3.14159265f * m.freq;
     for (int i = start; i < n; ++i) {
         const float t = static_cast<float>(i - start) / sr;
-        float v = 0.0f;
-        const float nEnv = std::exp(-t / l.noiseTau);
-        if (l.noiseAmp > 0 && nEnv > 1e-4f) {
-            lp += aLow * (rng.bipolar() - lp);
-            float x = lp;
-            if (aHigh > 0) {
-                hpState += aHigh * (x - hpState);
-                x -= hpState;
-            }
-            v += l.noiseAmp * nEnv * x;
+        const float decay = std::exp(-t * invTau);
+        if (decay < 1e-4f) break;
+        const float atk = invAtk > 0.0f ? (1.0f - std::exp(-t * invAtk)) : 1.0f;
+        out[i] += m.amp * atk * decay * std::sin(omega * t);
+    }
+}
+
+inline void addImpact(std::vector<float>& out, const Impact& imp, Rng& rng) {
+    if (imp.amp <= 0.0f || imp.tau <= 0.0f) return;
+    const float sr = static_cast<float>(kSampleRate);
+    const int start = static_cast<int>(imp.at * sr);
+    const int n = static_cast<int>(out.size());
+    if (start >= n) return;
+    const float aLow = 1.0f - std::exp(-2.0f * 3.14159265f * imp.lowHz / sr);
+    const float aHigh = imp.highHz > 0.0f ? (1.0f - std::exp(-2.0f * 3.14159265f * imp.highHz / sr)) : 0.0f;
+    const float invTau = 1.0f / imp.tau;
+    float lp = 0.0f, hpState = 0.0f;
+    for (int i = start; i < n; ++i) {
+        const float t = static_cast<float>(i - start) / sr;
+        const float env = std::exp(-t * invTau);
+        if (env < 1e-4f) break;
+        lp += aLow * (rng.bipolar() - lp);
+        float x = lp;
+        if (aHigh > 0.0f) {
+            hpState += aHigh * (x - hpState);
+            x -= hpState;
         }
-        const float tEnv = std::exp(-t / l.toneTau);
-        if (l.toneAmp > 0 && tEnv > 1e-4f) {
-            v += l.toneAmp * tEnv * std::sin(2.0f * 3.14159265f * l.toneHz * t);
-        }
-        out[i] += v;
+        out[i] += imp.amp * env * x;
     }
 }
 
 }  // namespace detail
 
-// Render one press (down) or release (up) clip. `wide` = space / enter / shift / backspace:
-// lower body and a little stabiliser rattle. `seed` picks the per-press variation.
+// Render one press (down) or release (up) clip using damped modal cavity synthesis and
+// ceiling-only gain (no upward peak normalization that would boost noise floor).
+// `wide` = space / enter / shift / backspace / caps lock.
 inline Clip synthesize(Profile profile, bool down, bool wide, uint32_t seed) {
-    using detail::Layer;
+    using detail::Impact;
+    using detail::Mode;
     Clip clip;
     if (profile == Profile::Off) return clip;
     detail::Rng rng(seed * 4u + (down ? 0u : 1u) + (wide ? 2u : 0u) + static_cast<uint32_t>(profile) * 977u);
-    const float pitch = 1.0f + 0.07f * rng.bipolar();   // ±7 % so fast typing isn't a machine gun
-    const float level = 1.0f + 0.10f * rng.bipolar();
-    const float body = (wide ? 150.0f : 230.0f) * pitch;
-    const float duration = down ? (wide ? 0.13f : 0.085f) : (wide ? 0.09f : 0.06f);
+    const float pitchJitter = (profile == Profile::Mahjong) ? 0.028f : 0.035f;
+    const float pitch = (1.0f + pitchJitter * rng.bipolar()) * (wide ? 0.88f : 1.0f);
+    const float level = (1.0f + 0.06f * rng.bipolar()) * (wide ? 0.95f : 1.0f);
+    const float duration = down ? (wide ? 0.085f : 0.075f) : (wide ? 0.065f : 0.055f);
     clip.samples.assign(static_cast<size_t>(duration * kSampleRate), 0.0f);
 
-    std::vector<Layer> layers;
+    const float relAmp = down ? 1.0f : 0.45f;
+    const float relFreq = down ? 1.0f : 1.08f;
+    const float relTau = down ? 1.0f : 0.55f;
+    const float fScale = pitch * relFreq;
+
+    std::vector<Mode> modes;
+    std::vector<Impact> impacts;
+
     switch (profile) {
-    case Profile::Linear:  // smooth, deep "thock"
+    case Profile::Linear:  // muted, warm low-mid thud
+        modes.push_back({0.000f, 190.0f * fScale, 0.30f * relAmp, 0.018f * relTau, 0.00030f});
+        modes.push_back({0.000f, 420.0f * fScale, 0.10f * relAmp, 0.009f * relTau, 0.00030f});
+        modes.push_back({0.000f, 900.0f * fScale, 0.025f * relAmp, 0.003f * relTau, 0.00030f});
+        impacts.push_back({0.000f, 0.015f * (down ? 1.0f : 0.45f), 1200.0f * pitch, 0.0f, 0.0008f * relTau});
+        break;
+    case Profile::Tactile:  // distinct woody mid-frequency bump, then clean bottom-out
         if (down) {
-            layers.push_back({0.000f, 0.55f, 2400 * pitch, 0, 0.006f, 0.38f, body, 0.020f});
-            layers.push_back({0.000f, 0.00f, 0, 0, 0.001f, 0.10f, 1150 * pitch, 0.004f});
+            modes.push_back({0.000f, 720.0f * fScale, 0.18f, 0.005f, 0.00015f});
+            modes.push_back({0.000f, 1250.0f * fScale, 0.07f, 0.003f, 0.00015f});
+            impacts.push_back({0.000f, 0.020f, 2600.0f * pitch, 500.0f, 0.0006f});
+            modes.push_back({0.006f, 310.0f * fScale, 0.24f, 0.012f, 0.00020f});
+            modes.push_back({0.006f, 950.0f * fScale, 0.09f, 0.006f, 0.00020f});
+            impacts.push_back({0.006f, 0.012f, 1800.0f * pitch, 200.0f, 0.0005f});
         } else {
-            layers.push_back({0.000f, 0.24f, 2000 * pitch, 0, 0.004f, 0.16f, body * 1.15f, 0.010f});
+            modes.push_back({0.000f, 310.0f * fScale, 0.24f * relAmp, 0.012f * relTau, 0.00020f});
+            modes.push_back({0.000f, 780.0f * fScale, 0.12f * relAmp, 0.005f * relTau, 0.00018f});
+            impacts.push_back({0.000f, 0.009f, 2200.0f * pitch, 400.0f, 0.0005f});
         }
         break;
-    case Profile::Tactile:  // a soft bump, then bottom-out
+    case Profile::Clicky:  // crisp metallic click modes, no harsh 9 kHz broadband hiss
         if (down) {
-            layers.push_back({0.000f, 0.22f, 5200 * pitch, 900, 0.0018f, 0.00f, 0, 0.001f});
-            layers.push_back({0.009f, 0.50f, 2800 * pitch, 0, 0.006f, 0.34f, body * 1.05f, 0.018f});
+            modes.push_back({0.000f, 2900.0f * fScale, 0.22f, 0.0020f, 0.00008f});
+            modes.push_back({0.000f, 4700.0f * fScale, 0.11f, 0.0012f, 0.00008f});
+            impacts.push_back({0.000f, 0.028f, 6500.0f * pitch, 1800.0f, 0.0004f});
+            modes.push_back({0.008f, 260.0f * fScale, 0.24f, 0.010f, 0.00018f});
+            modes.push_back({0.008f, 760.0f * fScale, 0.08f, 0.004f, 0.00018f});
+            impacts.push_back({0.008f, 0.014f, 2200.0f * pitch, 0.0f, 0.0005f});
         } else {
-            layers.push_back({0.000f, 0.26f, 2400 * pitch, 0, 0.004f, 0.16f, body * 1.2f, 0.010f});
+            modes.push_back({0.000f, 2900.0f * fScale, 0.22f * relAmp, 0.0020f * relTau, 0.00008f});
+            modes.push_back({0.000f, 4700.0f * fScale, 0.11f * relAmp, 0.0012f * relTau, 0.00008f});
+            modes.push_back({0.004f, 260.0f * fScale, 0.18f * relAmp, 0.010f * relTau, 0.00018f});
+            impacts.push_back({0.000f, 0.012f, 5800.0f * pitch, 1800.0f, 0.00035f});
         }
         break;
-    case Profile::Clicky:  // sharp click jacket on the way down and back up
-        if (down) {
-            layers.push_back({0.000f, 0.62f, 9000 * pitch, 1800, 0.0014f, 0.30f, 3900 * pitch, 0.0026f});
-            layers.push_back({0.011f, 0.40f, 2600 * pitch, 0, 0.005f, 0.28f, body, 0.016f});
-        } else {
-            layers.push_back({0.000f, 0.42f, 8000 * pitch, 1600, 0.0012f, 0.22f, 3300 * pitch, 0.0022f});
-            layers.push_back({0.006f, 0.16f, 2200 * pitch, 0, 0.004f, 0.10f, body * 1.2f, 0.008f});
-        }
+    case Profile::Mahjong: {  // hollow resonant PBT/POM marbly tile clack, near-zero broadband noise
+        const float cavityShift = 1.0f + 0.04f * rng.bipolar();  // keeps primary near 750-810 Hz
+        const float mainHz = std::clamp(780.0f * cavityShift, 650.0f, 950.0f) * fScale;
+        const float warmHz = std::clamp(320.0f * cavityShift, 280.0f, 360.0f) * fScale;
+        modes.push_back({0.000f, mainHz, 0.28f * relAmp, 0.012f * relTau, 0.00015f});
+        modes.push_back({0.000f, warmHz, 0.18f * relAmp, 0.018f * relTau, 0.00015f});
+        modes.push_back({0.000f, 1450.0f * fScale, 0.055f * relAmp, 0.004f * relTau, 0.00015f});
+        impacts.push_back({0.000f, 0.0025f * (down ? 1.0f : 0.45f), 2400.0f * pitch, 400.0f, 0.0003f});
         break;
+    }
     case Profile::Off:
         break;
     }
-    if (wide && down) {
-        // Stabiliser wire settling a moment after the bottom-out.
-        layers.push_back({0.020f, 0.12f, 3200 * pitch, 600, 0.004f, 0.05f, 620 * pitch, 0.012f});
-    }
-    for (const auto& l : layers) detail::addLayer(clip.samples, l, rng);
 
-    float peak = 1e-6f;
-    for (float s : clip.samples) peak = std::max(peak, std::fabs(s));
-    const float gain = (down ? 0.85f : 0.55f) * level / peak;
-    // Short fade-out so clips never end on a click.
-    const size_t fade = std::min<size_t>(clip.samples.size(), kSampleRate / 200);
+    for (const auto& m : modes) detail::addMode(clip.samples, m);
+    for (const auto& imp : impacts) detail::addImpact(clip.samples, imp, rng);
+
+    float rawPeak = 1e-6f;
+    for (float s : clip.samples) rawPeak = std::max(rawPeak, std::fabs(s));
+    const float baseGain = 0.95f * level;
+    const float ceiling = down ? 0.36f : 0.18f;
+    const float gain = baseGain * std::min(1.0f, ceiling / std::max(1e-6f, baseGain * rawPeak));
+    // Short ~4 ms fade-out so clips never end on a click.
+    const size_t fade = std::min<size_t>(clip.samples.size(), kSampleRate / 250);
     for (size_t i = 0; i < clip.samples.size(); ++i) {
         float g = gain;
         const size_t left = clip.samples.size() - i;
@@ -221,19 +271,22 @@ public:
     void setState(float targetLevel, float volumeGain) {
         target_ = std::clamp(targetLevel, 0.0f, 1.0f);
         gain_ = std::max(0.0f, volumeGain);
+        if (gain_ <= 1e-5f) previewRemaining_ = 0;
     }
 
     void triggerPreview(float volumeGain) {
         gain_ = std::max(0.0f, volumeGain);
-        if (gain_ > 0.0f) previewRemaining_ = kSampleRate * 18 / 10;
+        if (gain_ > 1e-5f) previewRemaining_ = kSampleRate * 18 / 10;
+        else previewRemaining_ = 0;
     }
 
     bool isActive() const {
-        return target_ > 1e-4f || env_ > 1e-4f || previewRemaining_ > 0;
+        const bool wantOutput = (target_ * gain_ > 1e-5f) || (previewRemaining_ > 0 && gain_ > 1e-5f);
+        return wantOutput || env_ > 1e-4f;
     }
 
     bool renderAdd(float* out, int frames) {
-        if (!isActive() || (gain_ <= 1e-5f && env_ <= 1e-4f)) {
+        if (!isActive()) {
             if (previewRemaining_ > 0) {
                 previewRemaining_ = std::max(0, previewRemaining_ - frames);
             }
@@ -358,6 +411,11 @@ public:
     bool idle() {
         std::lock_guard<std::mutex> lock(mutex_);
         return voices_.empty() && !purr_.isActive();
+    }
+
+    void clearVoices() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        voices_.clear();
     }
 
     // Mix `frames` mono samples into `out` (overwrites). Returns true if anything sounded.

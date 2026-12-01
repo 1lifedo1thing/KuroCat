@@ -2043,10 +2043,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 soundP.addItems(withTitles: [
                     tr("关闭", "Off", "Выкл."),
                     tr("红轴（线性 · 沉稳）", "Linear (Red Switch)", "Линейные (красные)"),
-                    tr("茶轴（段落 · 柔和）", "Tactile (Brown Switch)", "Тактильные (коричневые)"),
-                    tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)")
+                    tr("茶轴（段落 · 温润）", "Tactile (Brown Switch)", "Тактильные (коричневые)"),
+                    tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)"),
+                    tr("麻将音（厚润 · 咯哒）", "Mahjong (Marbly Thock)", "Маджонг (гулкий клик)")
                 ])
-                soundP.selectItem(at: max(0, min(3, s.keySoundProfile)))
+                soundP.selectItem(at: max(0, min(4, s.keySoundProfile)))
                 soundP.target = self
                 soundP.action = #selector(onKeySoundSelected)
                 card.addSubview(soundP); keySoundPopup = soundP
@@ -2398,7 +2399,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func onKeySoundSelected() {
-        let idx = max(0, min(3, keySoundPopup?.indexOfSelectedItem ?? 0))
+        let idx = max(0, min(4, keySoundPopup?.indexOfSelectedItem ?? 0))
         CatSettings.shared.keySoundProfile = idx
         keySoundSlider?.isEnabled = idx != 0
         KeySoundEngine.shared.configure(profile: idx, volume: CatSettings.shared.keySoundVolume)
