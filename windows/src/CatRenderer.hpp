@@ -9,6 +9,8 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include "CatPhysics.hpp"
@@ -121,8 +123,18 @@ public:
         std::unordered_map<std::string, std::unique_ptr<Gdiplus::Bitmap>> bakedCoatTextures;
         std::unordered_map<std::string, std::unique_ptr<Gdiplus::Bitmap>> partHeadDomeCache;
         std::vector<std::string> partHeadDomeOrder;
+        static constexpr size_t kMaxLegendFonts = 16;
+        struct LegendFontEntry {
+            uint32_t key = 0;
+            std::unique_ptr<Gdiplus::Font> font;
+        };
+        std::unique_ptr<Gdiplus::FontFamily> legendFontFamily;
+        std::array<LegendFontEntry, kMaxLegendFonts> legendFonts{};
+        size_t legendFontCount = 0;
     };
 
+    // These caches are UI-thread only: draw() and both drawKeyboard() call sites run on the
+    // same thread. A renderer-wide lock would cost more than the cache lookups themselves.
     static inline GdiplusCachePool& cachePool() {
         static GdiplusCachePool pool;
         return pool;
@@ -136,6 +148,9 @@ public:
         pool.bakedCoatTextures.clear();
         pool.partHeadDomeCache.clear();
         pool.partHeadDomeOrder.clear();
+        for (auto& entry : pool.legendFonts) entry.font.reset();
+        pool.legendFontCount = 0;
+        pool.legendFontFamily.reset();
     }
 
     static Gdiplus::SolidBrush* cachedBrush(const Gdiplus::Color& c) {
@@ -160,6 +175,34 @@ public:
         auto p = std::make_unique<Gdiplus::Pen>(c, width);
         Gdiplus::Pen* ptr = p.get();
         pens.emplace(key, std::move(p));
+        return ptr;
+    }
+
+    // Keycap legends are drawn 60+ times per frame; constructing a GDI+ Font per key was
+    // measurable. Reuse one family and one font per (pixel size, style).
+    static Gdiplus::Font* cachedLegendFont(float px, int style) {
+        auto& pool = cachePool();
+        if (!pool.legendFontFamily) {
+            auto fam = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+            if (fam->GetLastStatus() != Gdiplus::Ok) return nullptr;
+            pool.legendFontFamily = std::move(fam);
+        }
+        uint32_t key = (static_cast<uint32_t>(std::lround(px * 100.0f)) << 8) |
+                       static_cast<uint32_t>(style & 0xFF);
+        for (size_t i = 0; i < pool.legendFontCount; ++i) {
+            if (pool.legendFonts[i].key == key) return pool.legendFonts[i].font.get();
+        }
+        // Fixed slots, no eviction: a returned Font stays valid for the process lifetime.
+        // The keyboard currently uses two sizes; if this ever fills, skip the legend instead
+        // of invalidating pointers already handed out.
+        if (pool.legendFontCount >= pool.legendFonts.size()) return nullptr;
+        auto f = std::make_unique<Gdiplus::Font>(pool.legendFontFamily.get(), px,
+                                                 style, Gdiplus::UnitPixel);
+        if (f->GetLastStatus() != Gdiplus::Ok) return nullptr;
+        Gdiplus::Font* ptr = f.get();
+        auto& entry = pool.legendFonts[pool.legendFontCount++];
+        entry.key = key;
+        entry.font = std::move(f);
         return ptr;
     }
 
@@ -337,7 +380,12 @@ public:
         g.GetTransform(&baseMatrix);
         g.SetSmoothingMode(SmoothingModeHighQuality);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        g.SetCompositingQuality(CompositingQualityHighQuality);
+        // GDI+ HighQuality compositing applies per-pixel gamma correction to every fill,
+        // including fully opaque shapes, and is several times slower here. This renderer is
+        // mostly opaque colour blocks, so the visual difference is limited to soft shadow /
+        // glow edges. Keep SmoothingModeHighQuality for geometry; eyes keep HighQuality for
+        // their 80x80 supersampled composite.
+        g.SetCompositingQuality(CompositingQualityHighSpeed);
         bool isIntScale = std::fabs(settings.scale - std::round(settings.scale)) < 0.01f;
         g.SetInterpolationMode(isIntScale ? InterpolationModeBilinear : InterpolationModeHighQualityBicubic);
         g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
@@ -1741,10 +1789,11 @@ private:
         constexpr float padU = 0.0028f;
         constexpr float padV = 0.014f;
         Pen keyBorderPen(borderCol, 0.65f);
-        FontFamily kbFF(L"Segoe UI");
         StringFormat kbSF;
         kbSF.SetAlignment(StringAlignmentCenter);
         kbSF.SetLineAlignment(StringAlignmentCenter);
+        StringFormat noclipSF(&kbSF);
+        noclipSF.SetFormatFlags(noclipSF.GetFormatFlags() | StringFormatFlagsNoClip);
 
         for (const auto& cap : KeyboardLayout::keycaps()) {
             float glow = 0.0f;
@@ -1831,7 +1880,8 @@ private:
                     }
                     SolidBrush tb(txtCol);
                     float fSz = legend.size() <= 1 ? 5.2f : 3.9f;
-                    Font kf(&kbFF, fSz, FontStyleBold, UnitPixel);
+                    Font* kf = cachedLegendFont(fSz, FontStyleBold);
+                    if (!kf) continue;
                     GraphicsState ks = g.Save();
                     g.TranslateTransform(cx, cy);
                     // The keyboard is laid out 180° to face the cat, so the legends must be too
@@ -1846,9 +1896,7 @@ private:
                         PointF head[3] = { PointF(-1.1f, -0.5f), PointF(-3.2f, 1.2f), PointF(-1.1f, 2.9f) };
                         g.DrawLines(&ep, head, 3);
                     } else {
-                        StringFormat noclipSF(&kbSF);
-                        noclipSF.SetFormatFlags(noclipSF.GetFormatFlags() | StringFormatFlagsNoClip);
-                        g.DrawString(legend.c_str(), -1, &kf, RectF(-16.0f, -8.0f, 32.0f, 16.0f), &noclipSF, &tb);
+                        g.DrawString(legend.c_str(), -1, kf, RectF(-16.0f, -8.0f, 32.0f, 16.0f), &noclipSF, &tb);
                     }
                     g.Restore(ks);
                 }
