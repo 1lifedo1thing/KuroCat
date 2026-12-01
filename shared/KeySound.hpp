@@ -30,7 +30,7 @@ inline Profile profileFromInt(int v) {
 }
 
 // Cat purring mode persisted as an int in every platform's settings.
-enum class PurrMode : int { Off = 0, PetOrSleep = 1, Always = 2 };
+enum class PurrMode : int { Off = 0, PetOrSleep = 1, Ambient = 2 };
 
 inline PurrMode purrModeFromInt(int v) {
     return (v >= 0 && v <= 2) ? static_cast<PurrMode>(v) : PurrMode::PetOrSleep;

@@ -104,13 +104,13 @@ int main(int argc, char** argv) {
           "PetOrSleep petting should purr");
     CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.0f, 0.9f, 0.8f, 0.0f, 0.0f, 0.0f) > 0.7f,
           "PetOrSleep sleeping should purr");
-    CHECK(purrTargetLevel(PurrMode::Always, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.5f,
-          "Always ambient should purr gently while calm");
-    CHECK(purrTargetLevel(PurrMode::Always, 0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.9f,
-          "Always ambient boosts when petting");
-    CHECK(purrTargetLevel(PurrMode::Always, 0.9f, 1.0f, 1.0f, 0.25f, 0.0f, 0.0f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.5f,
+          "Ambient mode should purr gently while calm");
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.9f,
+          "Ambient mode boosts when petting");
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 1.0f, 1.0f, 0.25f, 0.0f, 0.0f) == 0.0f,
           "Anger must stop purring");
-    CHECK(purrTargetLevel(PurrMode::Always, 0.9f, 1.0f, 1.0f, 0.0f, 0.25f, 0.0f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 1.0f, 1.0f, 0.0f, 0.25f, 0.0f) == 0.0f,
           "Dizzy must stop purring");
     CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.9f, 1.0f, 1.0f, 0.0f, 0.0f, 0.25f) == 0.0f,
           "Scruff dizzy must stop purring");
