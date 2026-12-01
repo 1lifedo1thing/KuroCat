@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.1"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -1915,9 +1915,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
         let message = L(
-            "• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n• 换肤过渡动画与触控板模式：切换皮肤新增滑入顶头换位动画；macOS 使用触控板时桌面鼠标自动换为玻璃触控板。\n\n• 品牌图标与稳定性提升：全新耳机小黑猫图标；修复 macOS 改键工具长时泄漏、Windows 渲染提速、Windows 重复按键气泡（#75）与直播绿幕普通窗口适配。",
-            "• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n• Skin Swap Transition & Trackpad Mode: Smooth slide-in/head-bump transition when switching skins; macOS automatically replaces the mouse with a glass trackpad when using Trackpad / Magic Trackpad.\n\n• Brand Icon & Fixes: New headphone-cat icon across apps, faster Windows compositing, Windows duplicate key-badge fix (#75), macOS HID leak fix (#87), and live green-screen window improvements.",
-            "• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n• Смена скина и трекпад: плавная анимация смены скина и режим стеклянного трекпада на macOS.\n\n• Новый значок и исправления: ускорение рендера на Windows, устранение двойных пузырьков клавиш (#75) и утечки HID на macOS (#87)."
+            "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或系统提示音误触发戴耳机；macOS / Windows / Linux 改为仅在网易云、Apple Music、QQ 音乐、Spotify、汽水音乐等专用音乐播放器实际播放时戴上耳机。\n\n• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少吵闹与沙沙白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n• 稳定性与显示修复：修复熟睡开跑马灯切皮肤跳过换肤动画、呼噜音量为 0 仍占声卡、音频引擎空闲定时释放失效、音乐通知缓存跨重启残留等细节问题。",
+            "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and notification dings no longer trigger headphones; macOS, Windows, and Linux now only equip headphones when a dedicated music player (Apple Music, Spotify, NetEase Cloud Music, QQ Music, etc.) is actively playing.\n\n• Refined Switch Sounds + New \"Mahjong\" Profile: Rebuilt Linear / Tactile / Clicky synthesis with damped cavity resonance and no harsh broadband hiss, distinctly separating Linear thock from woody Tactile, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n• Reliability & Rendering Fixes: Fixed skin-swap animation skipped under sleep+marquee, zero-volume purr holding the audio device, stale AVAudioEngine stop timers, and music state cache persistence across player restarts.",
+            "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и системные уведомления больше не включают наушники — они надеваются только при воспроизведении в музыкальных плеерах (Apple Music, Spotify, NetEase, QQ Music и др.).\n\n• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума и чётче различия) и добавлен профиль «Маджонг (гулкий клик)».\n\n• Исправления: анимация смены скина во сне, корректное освобождение аудиоустройства и сброс состояния плеера при перезапуске."
         )
         presentNonModalUpdatePrompt(
             title: title,

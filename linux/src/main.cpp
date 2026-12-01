@@ -42,7 +42,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.0"
+#define KUROCAT_VERSION_STR "1.7.1"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -2607,18 +2607,15 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n"
-        "• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n"
-        "• 换肤过渡动画：切换皮肤新增滑入顶头换位动画（外观设置可关闭）。\n\n"
-        "• 图标与高分屏修复：全新耳机小黑猫图标；统一 Linux X11 高 DPI 下光标与抚摸命中坐标。",
-        "• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n"
-        "• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n"
-        "• Skin Swap Transition: Smooth slide-in/head-bump transition when switching skins (toggleable in Settings).\n\n"
-        "• Brand Icon & HiDPI Fixes: New headphone-cat icon and unified X11 root coordinates for cursor tracking and petting on HiDPI displays.",
-        "• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n"
-        "• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n"
-        "• Плавная смена скина: анимация при переключении скина.\n\n"
-        "• Новый значок и HiDPI: обновлённый значок кота в наушниках и точные координаты X11 при масштабировании."
+        "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或全局 ALSA/PipeWire 占麦误触发戴耳机，仅在白名单音乐播放器通过 MPRIS 播放时戴上耳机。\n\n"
+        "• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
+        "• 音频与渲染修复：修复自定义皮肤头部花纹转头时冻结偏移、ALSA 异常恢复丢音频块、设备临时不可用后永久静音以及呼噜音量为 0 仍占声卡问题。",
+        "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and generic ALSA/PipeWire playback no longer trigger headphones; headphones now require a trusted MPRIS music player with Playing status.\n\n"
+        "• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
+        "• Audio & Rendering Fixes: Fixed frozen head markings when turning head on custom skins, ALSA recovery frame drops, permanent mute after transient device unavailability, and zero-volume purr holding the audio device.",
+        "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и фоновые процессы больше не включают наушники — проверяется статус Playing в MPRIS у доверенных плееров.\n\n"
+        "• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
+        "• Исправления звука и графики: устранено замирание узоров головы при повороте в пользовательских скинах, потеря кадров ALSA при восстановлении и удержание аудиоустройства при нулевой громкости."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
@@ -3172,7 +3169,7 @@ static bool isMprisMusicPlaying() {
         if (playing) continue;
         if (!name || std::strncmp(name, "org.mpris.MediaPlayer2.", 23) != 0) continue;
 
-        uint32_t ownerPid = 0;
+        guint32 ownerPid = 0;
         {
             GError* pidErr = nullptr;
             GVariant* pidVar = g_dbus_connection_call_sync(
