@@ -208,6 +208,12 @@ KuroCat/
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).
 
+## Support KuroCat
+
+If KuroCat brightens your day, you can support its continued development via WeChat. Thank you!
+
+<img src="homepage/assets/kurocat_reward.png" alt="WeChat appreciation code" width="260" />
+
 ## Star History
 
 <a href="https://star-history.com/#chanke17/KuroCat&Date">
