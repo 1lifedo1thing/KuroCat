@@ -397,8 +397,6 @@ public:
                 if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
                     drawParkedStylus(cr, settings.keyboardTheme, settings.eyeTheme);
                 }
-            } else if (physics.isTrackpadActive) {
-                drawTrackpad(cr, kbSkin);
             } else {
                 drawMouse(cr, physics, kbSkin);
             }
@@ -1381,47 +1379,6 @@ private:
         cairo_set_line_width(cr, 1.7);
         cairo_stroke(cr);
 
-        cairo_restore(cr);
-    }
-
-    // MARK: - Mini 2.5D Trackpad (replaces the mouse; the keyboard stays)
-
-    /// Takes the mouse's place beside the keyboard. Like a real trackpad it looks the same whatever the
-    /// user does with it: clicks and scrolls leave no mark on the glass.
-    static void drawTrackpad(cairo_t* cr, const KeyboardSkinSpec& kbSkin) {
-        Pt tl = CatPhysics::trackpadQuadPoint(0.0f, 0.0f);
-        Pt tr = CatPhysics::trackpadQuadPoint(1.0f, 0.0f);
-        Pt br = CatPhysics::trackpadQuadPoint(1.0f, 1.0f);
-        Pt bl = CatPhysics::trackpadQuadPoint(0.0f, 1.0f);
-        constexpr float depth = 3.4f;
-
-        RGBA border = { kbSkin.mouseBorder.r, kbSkin.mouseBorder.g, kbSkin.mouseBorder.b, kbSkin.mouseBorder.a };
-        RGBA body = { kbSkin.mouseBody.r, kbSkin.mouseBody.g, kbSkin.mouseBody.b, kbSkin.mouseBody.a };
-        // Light pads get white glass so they stand out; dark skins keep their own glass colour
-        float luma = 0.2126f * body.r + 0.7152f * body.g + 0.0722f * body.b;
-        RGBA glass = luma >= 0.45f ? blend(body, {1.0, 1.0, 1.0, 1.0}, 0.6) : body;
-        RGBA side = blend(border, {1.0, 1.0, 1.0, 1.0}, 0.2);
-        // Hairline so the white glass still reads on a white desktop
-        RGBA edge = blend(border, {1.0, 1.0, 1.0, 1.0}, 0.35);
-
-        cairo_save(cr);
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-        // Shadow
-        drawQuadPath(cr, {tl.x, tl.y + depth + 2.0f}, {tr.x, tr.y + depth + 2.0f}, {br.x, br.y + depth + 2.6f}, {bl.x, bl.y + depth + 2.6f});
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.22);
-        cairo_fill_preserve(cr); cairo_set_line_width(cr, 3.0); cairo_stroke(cr);
-        // Aluminium side
-        drawQuadPath(cr, {tl.x, tl.y + depth}, {tr.x, tr.y + depth}, {br.x, br.y + depth}, {bl.x, bl.y + depth});
-        setCol(cr, side);
-        cairo_fill_preserve(cr); cairo_set_line_width(cr, 2.0); cairo_stroke(cr);
-        // Glass sheet over the whole top
-        drawQuadPath(cr, tl, tr, br, bl);
-        setCol(cr, glass);
-        cairo_fill_preserve(cr); cairo_set_line_width(cr, 2.0); cairo_stroke(cr);
-        setCol(cr, edge, 0.55);
-        cairo_set_line_width(cr, 0.7);
-        drawQuadPath(cr, tl, tr, br, bl);
-        cairo_stroke(cr);
         cairo_restore(cr);
     }
 
@@ -6633,10 +6590,8 @@ public:
         };
         PtD leftGearTarget = physics.isTabletActive
             ? carriedPenGrip
-            : physics.isTrackpadActive
-                ? mapDesk(CatPhysics::trackpadQuadPoint(0.5f, 0.0f))   // gripped at the middle of its back edge
-                : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x,
-                            CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f });
+            : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x,
+                        CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f });
         PtD rightGearTarget = mapDesk(KeyboardLayout::screenQuadPoint(0.52f, 0.12f));
         carriedLeftLimb.tip = lerpPtD(leftGearTarget, frontLeftLimb.tip, startle);
         carriedRightLimb.tip = lerpPtD(rightGearTarget, frontRightLimb.tip, startle);
@@ -6648,8 +6603,6 @@ public:
         cairo_translate(cr, -deskAnchor.x, -deskAnchor.y);
         if (physics.isTabletActive) {
             drawTablet(cr, physics, kbTheme, eyeTheme);
-        } else if (physics.isTrackpadActive) {
-            drawTrackpad(cr, kbSkin);
         } else {
             drawMouse(cr, physics, kbSkin);
         }

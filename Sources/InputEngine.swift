@@ -527,8 +527,8 @@ final class InputEngine {
     /// Interfaces of one physical device share a LocationID; a mouse-style interface only counts as a mouse
     /// when that device has no keyboard interface (keyboards expose mouse collections for media keys).
     private func refreshPointerDevices() {
-        guard let manager = pointerHIDManager,
-              let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else { return }
+        guard let manager = pointerHIDManager else { return }
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
         let keyboardSites = devices.filter { isKeyboardInterface($0) }.map { hidLocation($0) }
         var padFound = false
         var mouseFound = false

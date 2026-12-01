@@ -118,7 +118,6 @@ struct LinuxApp {
     GtkWidget* setLevelKeyboardChk = nullptr;
     GtkWidget* setTypingLimbCombo = nullptr;
     GtkWidget* setTabletCombo = nullptr;
-    GtkWidget* setTrackpadCombo = nullptr;
     GtkWidget* setTopmostChk = nullptr;
     GtkWidget* setAutohideChk = nullptr;
     GtkWidget* setAutoHeadphonesChk = nullptr;
@@ -1857,7 +1856,6 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(app.setTypingLimbCombo), limbIdx);
     }
     if (app.setTabletCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setTabletCombo), app.settings.tabletMode);
-    if (app.setTrackpadCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setTrackpadCombo), app.settings.trackpadMode);
     if (app.setObsCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setObsCombo), app.settings.obsCaptureMode);
     if (app.setLangCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setLangCombo), kuro_i18n::clampLanguage(app.settings.language));
     if (app.setSkinsDirLabel) {
@@ -1957,7 +1955,7 @@ static void showSettingsWindow() {
         g_app->setFlipChk = g_app->setOutlineChk = g_app->setAngerChk = g_app->setPetChk = g_app->setAlwaysHuntChk = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setMarqueeChk = g_app->setSkinSwapChk = g_app->setLevelKeyboardChk = g_app->setTypingLimbCombo = nullptr;
-        g_app->setTabletCombo = g_app->setTrackpadCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
+        g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
         g_app->setAutostartChk = g_app->setHighFpsChk = g_app->setObsCombo = g_app->setObsHideChk = g_app->setLangCombo = nullptr;
     }), nullptr);
 
@@ -2354,23 +2352,6 @@ static void showSettingsWindow() {
             }
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setTabletCombo, 1, r++, 2, 1);
-
-        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("触控板模式", "Trackpad Mode", "Режим трекпада")), 0, r, 1, 1);
-        app.setTrackpadCombo = gtk_combo_box_text_new();
-        gtk_widget_set_hexpand(app.setTrackpadCombo, TRUE);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTrackpadCombo), tr("自动检测（有触控板且没有鼠标时显示）", "Auto-Detect (Trackpad When No Mouse)", "Автоопределение (трекпад, если нет мыши)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTrackpadCombo), tr("始终显示触控板", "Always Show Trackpad", "Всегда показывать трекпад"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setTrackpadCombo), tr("始终显示鼠标", "Always Show Mouse", "Всегда показывать мышь"));
-        g_signal_connect(app.setTrackpadCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
-            if (g_app->settingsUpdating) return;
-            int idx = gtk_combo_box_get_active(cb);
-            if (idx >= 0 && idx <= 2) {
-                g_app->settings.trackpadMode = idx;
-                g_app->settings.save();
-                if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
-            }
-        }), nullptr);
-        gtk_grid_attach(GTK_GRID(g), app.setTrackpadCombo, 1, r++, 2, 1);
 
         gtk_grid_attach(GTK_GRID(g),leftLabel(tr("手柄模式", "Gamepad Layout", "Раскладка геймпада")),0,r,1,1);
         app.setGamepadCombo = gtk_combo_box_text_new();
@@ -3438,7 +3419,7 @@ static gboolean onFrameTick(gpointer) {
         float earTwitch = 0.0f;
         float hunt = 0.0f, dizzy = 0.0f, anger = 0.0f, petHead = 0.0f, petBody = 0.0f;
         size_t floatingKeycaps = 0, tabletTrail = 0;
-        bool skinSwapping = false, trackpadActive = false;
+        bool skinSwapping = false;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3455,7 +3436,6 @@ static gboolean onFrameTick(gpointer) {
 
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
-        || s_lastDrawn.trackpadActive != ph.isTrackpadActive
         || want < 50
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3491,7 +3471,6 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.winW = winW; s_lastDrawn.winH = winH;
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
-        s_lastDrawn.trackpadActive = ph.isTrackpadActive;
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;

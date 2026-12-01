@@ -1482,9 +1482,13 @@ final class CatPhysics {
             if tabletTrail[i].age >= 0.72 { tabletTrail.remove(at: i) }
         }
 
+        let isDouniTyping = activeSkin.typingStyle == .douni
+        let isDouniSkin = activeSkin.renderStyle == .douni
+        let usesDouniDesk = isDouniSkin || activeSkin.renderStyle == .beagle
+
         // Trackpad mode: the pointer device becomes a trackpad while the keyboard stays (a tablet wins over it)
         let pMode = CatSettings.shared.trackpadMode
-        isTrackpadActive = !isTabletActive && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
+        isTrackpadActive = !isTabletActive && !usesDouniDesk && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
         if isTrackpadActive {
             // The touch point mirrors where the pointer is on screen, so the paw tracks the user's finger
             let screenFrame = engine.screenFrame(containing: curMouseLoc)
@@ -1494,10 +1498,6 @@ final class CatPhysics {
             trackpadNib.target = CatPhysics.trackpadTouch(screenX: mappedNx, fromTop: ny)
             trackpadNib.step(dt: dt, stiffness: 220, damping: 24)
         }
-
-        let isDouniTyping = activeSkin.typingStyle == .douni
-        let isDouniSkin = activeSkin.renderStyle == .douni
-        let usesDouniDesk = isDouniSkin || activeSkin.renderStyle == .beagle
         if isDouniTyping {
             douniSlapTimer = max(0, douniSlapTimer - dt)
             let leftHeldNow = activeKeys.contains { $0.prefersLeftPaw }

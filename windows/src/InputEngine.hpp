@@ -1,7 +1,6 @@
 #pragma once
 #define NOMINMAX
 #include <windows.h>
-#include <hidsdi.h>
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
@@ -179,115 +178,6 @@ public:
         return true;
     }
 
-    /// Upper-cased interface path of a raw-input device ("" when it cannot be queried).
-    static std::wstring devicePath(HANDLE hDevice) {
-        UINT nameLen = 0;
-        if (GetRawInputDeviceInfoW(hDevice, RIDI_DEVICENAME, nullptr, &nameLen) != 0 || nameLen == 0) return L"";
-        std::wstring path(nameLen, L'\0');
-        if (GetRawInputDeviceInfoW(hDevice, RIDI_DEVICENAME, path.data(), &nameLen) == (UINT)-1) return L"";
-        for (wchar_t& ch : path) ch = (wchar_t)towupper(ch);
-        return path;
-    }
-
-    /// Product string of an HID collection, upper-cased ("" for devices that cannot be opened).
-    static std::wstring deviceProduct(HANDLE hDevice) {
-        std::wstring path = devicePath(hDevice);
-        if (path.empty()) return L"";
-        HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return L"";
-        wchar_t product[256] = {};
-        BOOLEAN ok = HidD_GetProductString(h, product, sizeof(product));
-        CloseHandle(h);
-        if (!ok) return L"";
-        for (wchar_t& ch : product) ch = (wchar_t)towupper(ch);
-        return product;
-    }
-
-    /// Identity shared by every HID collection of one physical device, e.g. "HID#VID_05AC&PID_029C" or "HID#ELAN0A0C".
-    static std::wstring deviceHardwareId(const std::wstring& path) {
-        size_t first = path.find(L'#');
-        size_t second = path.find(L'#', first + 1);
-        std::wstring id = path.substr(first + 1, second - first - 1);
-        for (const wchar_t* suffix : { L"&MI_", L"&COL" }) {
-            size_t at = id.find(suffix);
-            if (at != std::wstring::npos) id.erase(at);
-        }
-        return id;
-    }
-
-    // Remote-desktop, software and vendor-virtual HIDs never stand for a pointer the user holds
-    static bool isVirtualDevicePath(const std::wstring& path) {
-        return path.find(L"ROOT#") != std::wstring::npos || path.find(L"SWD#") != std::wstring::npos ||
-               path.find(L"VIRTUAL") != std::wstring::npos || path.find(L"VHID") != std::wstring::npos ||
-               path.find(L"RDP_") != std::wstring::npos;
-    }
-
-    static bool isTrackpadName(const std::wstring& product) {
-        return product.find(L"TRACKPAD") != std::wstring::npos || product.find(L"TRACK PAD") != std::wstring::npos ||
-               product.find(L"TOUCHPAD") != std::wstring::npos || product.find(L"TOUCH PAD") != std::wstring::npos;
-    }
-
-    /// Precision Touchpad digitizer collection (Digitizers page 0x0D, Touch Pad usage 0x05).
-    static bool isTouchpadCollection(HANDLE hDevice) {
-        RID_DEVICE_INFO info = {};
-        info.cbSize = sizeof(info);
-        UINT cb = sizeof(info);
-        if (GetRawInputDeviceInfoW(hDevice, RIDI_DEVICEINFO, &info, &cb) == (UINT)-1) return false;
-        return info.hid.usUsagePage == 0x0D && info.hid.usUsage == 0x05;
-    }
-
-    void refreshTabletPresence(double now) {
-        lastTabletScanTime_ = now;
-        UINT numDevices = 0;
-        if (GetRawInputDeviceList(nullptr, &numDevices, sizeof(RAWINPUTDEVICELIST)) != 0 || numDevices == 0) {
-            tabletHardwareFound_ = trackpadFound_ = standaloneMouseFound_ = false;
-            return;
-        }
-        std::vector<RAWINPUTDEVICELIST> list(numDevices);
-        if (GetRawInputDeviceList(list.data(), &numDevices, sizeof(RAWINPUTDEVICELIST)) == (UINT)-1) {
-            tabletHardwareFound_ = trackpadFound_ = standaloneMouseFound_ = false;
-            return;
-        }
-        // One scan classifies every pointer device: tablets, the trackpad and the mice that are neither the
-        // trackpad's own mouse collection nor a keyboard's (keyboards routinely expose one for media keys)
-        bool tablet = false, trackpad = false;
-        std::vector<std::wstring> trackpadIds, keyboardIds;
-        std::vector<std::pair<std::wstring, bool>> mice; // hardware id, whether its own name says trackpad
-        for (UINT i = 0; i < numDevices; ++i) {
-            const HANDLE dev = list[i].hDevice;
-            if (list[i].dwType != RIM_TYPEHID && list[i].dwType != RIM_TYPEMOUSE && list[i].dwType != RIM_TYPEKEYBOARD) continue;
-            std::wstring path = devicePath(dev);
-            if (isVirtualDevicePath(path)) continue;
-            if (list[i].dwType == RIM_TYPEKEYBOARD) {
-                keyboardIds.push_back(deviceHardwareId(path));
-                continue;
-            }
-            bool namedPad = isTrackpadName(deviceProduct(dev));
-            if (list[i].dwType == RIM_TYPEHID) {
-                if (isExternalTabletDevice(dev)) tablet = true;
-                if (namedPad || isTouchpadCollection(dev)) {
-                    trackpad = true;
-                    trackpadIds.push_back(deviceHardwareId(path));
-                }
-            } else {
-                if (namedPad) trackpad = true;
-                mice.emplace_back(deviceHardwareId(path), namedPad);
-            }
-        }
-        bool mouse = false;
-        for (const auto& m : mice) {
-            if (m.second) continue;
-            if (std::find(trackpadIds.begin(), trackpadIds.end(), m.first) != trackpadIds.end()) continue;
-            if (std::find(keyboardIds.begin(), keyboardIds.end(), m.first) == keyboardIds.end()) mouse = true;
-        }
-        tabletHardwareFound_ = tablet;
-        trackpadFound_ = trackpad;
-        standaloneMouseFound_ = mouse;
-    }
-
-    /// A trackpad is the pointer device only while no standalone mouse is attached, as on macOS and Linux.
-    bool isTrackpadConnected() const { return trackpadFound_ && !standaloneMouseFound_; }
-
     static bool isKnownTabletVid(DWORD vid) {
         switch (vid) {
             case 0x056A: // Wacom
@@ -384,6 +274,29 @@ public:
             }
         }
         return true;
+    }
+
+    void refreshTabletPresence(double now) {
+        lastTabletScanTime_ = now;
+        UINT numDevices = 0;
+        if (GetRawInputDeviceList(nullptr, &numDevices, sizeof(RAWINPUTDEVICELIST)) != 0 || numDevices == 0) {
+            tabletHardwareFound_ = false;
+            return;
+        }
+        std::vector<RAWINPUTDEVICELIST> list(numDevices);
+        if (GetRawInputDeviceList(list.data(), &numDevices, sizeof(RAWINPUTDEVICELIST)) == (UINT)-1) {
+            tabletHardwareFound_ = false;
+            return;
+        }
+        bool found = false;
+        for (UINT i = 0; i < numDevices; ++i) {
+            if (list[i].dwType != RIM_TYPEHID) continue;
+            if (isExternalTabletDevice(list[i].hDevice)) {
+                found = true;
+                break;
+            }
+        }
+        tabletHardwareFound_ = found;
     }
 
     /// Drops every held key / mouse button and re-syncs the cursor. Called after Win+L unlock,
@@ -589,8 +502,6 @@ private:
     double lastRawRightBtnTime_ = 0.0;
     double lastRawOtherBtnTime_ = 0.0;
     bool tabletHardwareFound_ = false;
-    bool trackpadFound_ = false;
-    bool standaloneMouseFound_ = false;
     double lastTabletEventTime_ = 0.0;
     double lastRegularMouseEventTime_ = 0.0;
     double lastTabletScanTime_ = 0.0;

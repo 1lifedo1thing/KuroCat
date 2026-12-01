@@ -402,7 +402,7 @@ public:
             return;
         }
 
-        // 1. Mini White Mouse, Graphics Tablet (when a drawing tablet/stylus is connected) or Trackpad
+        // 1. Mini White Mouse OR Graphics Tablet (when drawing tablet/stylus is connected!)
         const bool holdingGamepad = skin.supportsGamepad() && physics.holdsGamepad();
         if (!holdingGamepad) {
             if (physics.isTabletActive) {
@@ -410,8 +410,6 @@ public:
                 if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
                     drawParkedStylus(g, settings.keyboardTheme, settings.eyeTheme);
                 }
-            } else if (physics.isTrackpadActive) {
-                drawTrackpad(g, kbSkin);
             } else {
                 drawMouse(g, physics, kbSkin);
             }
@@ -1419,51 +1417,6 @@ private:
         Pen borderPen(borderCol, 1.7f);
         g.DrawEllipse(&borderPen, -13.5f, -16.5f, 27.0f, 33.0f);
         g.Restore(st);
-    }
-
-    // MARK: - Trackpad (replaces the mouse while a trackpad is in use; the keyboard stays)
-
-    static void drawTrackpad(Gdiplus::Graphics& g, const KeyboardSkinSpec& kbSkin) {
-        using namespace Gdiplus;
-        Pt tl = CatPhysics::trackpadQuadPoint(0.0f, 0.0f);
-        Pt tr = CatPhysics::trackpadQuadPoint(1.0f, 0.0f);
-        Pt br = CatPhysics::trackpadQuadPoint(1.0f, 1.0f);
-        Pt bl = CatPhysics::trackpadQuadPoint(0.0f, 1.0f);
-        constexpr float depth = 3.4f;
-
-        Color borderCol = col(kbSkin.mouseBorder), bodyCol = col(kbSkin.mouseBody);
-        // Light pads get white glass so they stand out; dark skins keep their own glass colour
-        float luma = (0.2126f * bodyCol.GetR() + 0.7152f * bodyCol.GetG() + 0.0722f * bodyCol.GetB()) / 255.0f;
-        Color glassCol = luma >= 0.45f ? blendColor(bodyCol, Color(255, 255, 255, 255), 0.6f) : bodyCol;
-        Color sideCol = blendColor(borderCol, Color(255, 255, 255, 255), 0.2f);
-        // Hairline so the white glass still reads on a white desktop
-        Color edgeCol = blendColor(borderCol, Color(255, 255, 255, 255), 0.35f);
-
-        auto fillQuad = [&](Pt a, Pt b, Pt c, Pt d, Color fill, float widen) {
-            GraphicsPath p;
-            addQuadPoly(p, a, b, c, d);
-            SolidBrush brush(fill);
-            Pen pen(fill, widen); pen.SetLineJoin(LineJoinRound);
-            g.FillPath(&brush, &p); g.DrawPath(&pen, &p);
-        };
-        // Shadow
-        {
-            GraphicsPath sp;
-            addQuadPoly(sp, {tl.x, tl.y + depth + 2.0f}, {tr.x, tr.y + depth + 2.0f},
-                            {br.x, br.y + depth + 2.6f}, {bl.x, bl.y + depth + 2.6f});
-            SolidBrush sb(Color(56, 0, 0, 0));
-            Pen spen(Color(56, 0, 0, 0), 3.0f); spen.SetLineJoin(LineJoinRound);
-            g.FillPath(&sb, &sp); g.DrawPath(&spen, &sp);
-        }
-        // Aluminium side
-        fillQuad({tl.x, tl.y + depth}, {tr.x, tr.y + depth}, {br.x, br.y + depth}, {bl.x, bl.y + depth}, sideCol, 2.0f);
-        // Glass sheet over the whole top
-        fillQuad(tl, tr, br, bl, glassCol, 2.0f);
-        GraphicsPath ep;
-        addQuadPoly(ep, tl, tr, br, bl);
-        Pen edgePen(Color(140, edgeCol.GetR(), edgeCol.GetG(), edgeCol.GetB()), 0.7f);
-        edgePen.SetLineJoin(LineJoinRound);
-        g.DrawPath(&edgePen, &ep);
     }
 
     // MARK: - Mini 2.5D Graphics Tablet & Stylus
@@ -8154,9 +8107,7 @@ private:
             };
             Pt leftGearTarget = physics.isTabletActive
                 ? carriedPenGrip
-                : physics.isTrackpadActive
-                    ? mapDesk(CatPhysics::trackpadQuadPoint(0.5f, 0.0f))   // gripped at the middle of its back edge
-                    : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x, CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f });
+                : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x, CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f });
             Pt rightGearTarget = mapDesk(KeyboardLayout::screenQuadPoint(0.52f, 0.12f));
             carriedLeftLimb.tip = lerpPt(leftGearTarget, frontLeftLimb.tip, startle);
             carriedRightLimb.tip = lerpPt(rightGearTarget, frontRightLimb.tip, startle);
@@ -8169,8 +8120,6 @@ private:
                 lg.TranslateTransform(-deskAnchor.x, -deskAnchor.y);
                 if (physics.isTabletActive) {
                     drawTablet(lg, physics, kbTheme, eyeTheme);
-                } else if (physics.isTrackpadActive) {
-                    drawTrackpad(lg, kbSkin);
                 } else {
                     drawMouse(lg, physics, kbSkin);
                 }
