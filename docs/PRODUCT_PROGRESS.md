@@ -90,6 +90,7 @@
 - **代码签名政策**：新增 [`docs/CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md)（签名范围、团队角色、隐私政策，中英双语），README 三语与官网页脚加入「Code signing policy」链接，为申请 SignPath Foundation 免费签名做准备（[#41](https://github.com/chanke17/KuroCat/issues/41)）。
 - **换肤过渡动画**：三端切换皮肤时播放「新猫滑入 → 顶头 → 旧猫滑出」过渡，外观设置新增开关（[#76](https://github.com/chanke17/KuroCat/pull/76)）。
 - Linux X11 在计算光标跟随与抚摸命中时统一窗口和 XInput2 光标的坐标单位，修复高 DPI 缩放下的位置偏差。
+- **GitHub README 三语视觉重设计（2026-11-30）**：英 / 中 / 俄 README 顶部改为「主视觉 → 真实演示 GIF → 一句话介绍 → 对比表 → 工作原理 → 功能列表」；新增 `assets/readme/` 下三语 `hero*.svg`（黑猫按键盘 + 键帽弹出，配色取自 `linux/kurocat.svg`）与 `how-it-works*.svg`（三端输入 API → 原生渲染 → 透明叠加层），生成脚本见 `assets/readme/source/`。徽章统一为黑色，标题去 emoji；安装、FAQ、生态、代码签名政策等正文保持原样。仅文档改动，不涉及代码。
 
 ### `v1.6.3`（2026-11-30）
 
