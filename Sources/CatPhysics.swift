@@ -663,6 +663,12 @@ final class CatPhysics {
         return CGPoint(x: center.x + dx * cos(tilt) - dy * sin(tilt),
                        y: center.y + dx * sin(tilt) + dy * cos(tilt))
     }
+    /// Where a pointer position lands on the glass. Both inputs are 0…1 across the screen, y measured from
+    /// the top. The pad is the cat's, seen from across the desk like the keyboard: screen right is the pad's
+    /// left and the top of the screen is its near edge.
+    static func trackpadTouch(screenX: CGFloat, fromTop: CGFloat) -> CGPoint {
+        trackpadQuadPoint(u: 0.88 - screenX * 0.76, v: 0.86 - fromTop * 0.72)
+    }
     private(set) var isTrackpadActive = false
     /// Where the pointer is on the glass: the touch point the paw follows.
     var trackpadNib = Spring2D(CGPoint(x: 55, y: 262))
@@ -1435,7 +1441,7 @@ final class CatPhysics {
             let nx = max(0, min(1, (curMouseLoc.x - screenFrame.minX) / max(1, screenFrame.width)))
             let mappedNx = flipped ? (1.0 - nx) : nx
             let ny = max(0, min(1, 1.0 - (curMouseLoc.y - screenFrame.minY) / max(1, screenFrame.height)))
-            trackpadNib.target = CatPhysics.trackpadQuadPoint(u: 0.12 + mappedNx * 0.76, v: 0.14 + ny * 0.72)
+            trackpadNib.target = CatPhysics.trackpadTouch(screenX: mappedNx, fromTop: ny)
             trackpadNib.step(dt: dt, stiffness: 220, damping: 24)
         }
 

@@ -81,6 +81,15 @@ let backRight = CatPhysics.trackpadQuadPoint(u: 1, v: 0)
 precondition(backRight.y - backLeft.y > 20, "Trackpad is not tilted clockwise")
 precondition(backRight.x < 103, "Trackpad overlaps the keyboard")
 
+// The pad is the cat's, seen from across the desk: the pointer moving right moves the touch point left,
+// and the pointer moving up moves it toward the viewer (the pad's near edge).
+let left = CatPhysics.trackpadTouch(screenX: 0, fromTop: 0.5)
+let right = CatPhysics.trackpadTouch(screenX: 1, fromTop: 0.5)
+precondition(right.x < left.x - 40, "Pointer right must move the touch point left")
+let top = CatPhysics.trackpadTouch(screenX: 0.5, fromTop: 0)
+let bottom = CatPhysics.trackpadTouch(screenX: 0.5, fromTop: 1)
+precondition(top.y > bottom.y + 30, "Pointer up must move the touch point toward the viewer")
+
 // The tilted pad covers roughly x 9…100, y 227…298 on the canvas.
 let padRect = CGRect(x: 8, y: 226, width: 94, height: 74)
 let wholeCanvas = CGRect(x: 0, y: 0, width: 360, height: 320)
