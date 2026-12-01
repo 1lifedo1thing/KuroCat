@@ -2,7 +2,8 @@
 # Linux skin regression (never launches the app):
 #  1. the SkinSpec renderer draws the 4 built-in coats byte-identically to the pre-SkinSpec renderer of
 #     commit e30e0c1 (v1.3.5): 19 poses each, plus the petting hit maps;
-#  2. the strict .kurocat parser checks pass (tests/skin-format/parse_test.cpp).
+#  2. the strict .kurocat parser checks pass (tests/skin-format/parse_test.cpp);
+#  3. the trackpad component renders as it does on macOS (tests/linux-render/render_trackpad.cpp).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE_COMMIT="${KUROCAT_BASELINE:-e30e0c1}"
@@ -34,3 +35,6 @@ echo "PASS: $n built-in frames + petting hit maps are byte-identical to $BASE_CO
 
 g++ -std=c++17 "$ROOT/tests/skin-format/parse_test.cpp" -o "$WORK/parse_test"
 (cd "$ROOT" && "$WORK/parse_test")
+
+g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I "$ROOT/linux/src" "$ROOT/tests/linux-render/render_trackpad.cpp" "${GTK[@]}" -o "$WORK/render_trackpad"
+"$WORK/render_trackpad" "$WORK/trackpad"
