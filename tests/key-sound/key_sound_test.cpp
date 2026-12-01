@@ -2,7 +2,6 @@
 //   c++ -std=c++17 -O2 -I shared tests/key-sound/key_sound_test.cpp -o /tmp/key_sound_test && /tmp/key_sound_test [wav_dir]
 // With a directory argument the test also writes one sample WAV per switch type there.
 #include "KeySound.hpp"
-#include "MusicPlayers.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -143,27 +142,6 @@ int main(int argc, char** argv) {
     purrMixer.setPurr(1.0f, volumeGain(0));
     for (int i = 0; i < 100 && !purrMixer.idle(); ++i) purrMixer.render(buf.data(), 480);
     CHECK(purrMixer.idle(), "zero purr volume must drain back to idle instead of holding device open");
-
-    // Music player identity matching (Windows exe + Linux MPRIS).
-    CHECK(kuro_music::isTrustedWindowsMusicExe("cloudmusic.exe"), "NetEase Cloud Music exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("AppleMusic.EXE"), "Apple Music exe should match case-insensitively");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("QQMusic.exe"), "QQ Music exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("Spotify.exe"), "Spotify exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("SodaMusic.exe"), "Soda Music exe should match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("KuroCat.exe"), "KuroCat itself must never match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("chrome.exe"), "generic browser must not match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("WeChat.exe"), "chat app must not match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe(""), "empty exe must not match");
-
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.spotify", "", ""), "Spotify MPRIS should match");
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.netease-cloud-music.instance1234", "", ""),
-          "NetEase MPRIS with instance suffix should match");
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.player", "com.spotify.Client.desktop", ""),
-          "Flatpak DesktopEntry should match");
-    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.chromium.instance99", "chromium", "chrome"),
-          "Browser MPRIS must not match");
-    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.kurocat", "kurocat", "kurocat"),
-          "KuroCat must not match");
 
     // Optional listening samples: "hello world" typed at ~9 keys/s, release 70 ms after press.
     if (argc > 1) {

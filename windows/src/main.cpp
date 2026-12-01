@@ -1479,7 +1479,7 @@ static bool isTrustedMusicAppPlaying() {
                             if (!isSys && SUCCEEDED(pidHr) && pidHr != AUDCLNT_S_NO_SINGLE_PROCESS &&
                                 pid != 0 && pid != ownPid) {
                                 const std::string exeName = queryProcessExeBasenameUtf8(pid);
-                                isTrustedPlayer = kuro_music::isTrustedWindowsMusicExe(exeName);
+                                isTrustedPlayer = kuro_music::isFallbackMusicExe(exeName);
                             }
                             ctrl2->Release();
                         }
