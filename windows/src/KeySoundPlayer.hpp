@@ -205,6 +205,7 @@ private:
             if (writeFailed) {
                 mixer_.clearVoices();
                 std::unique_lock<std::mutex> lock(threadMutex_);
+                hasPreviewRelease_ = false;
                 wake_.wait_for(lock, std::chrono::milliseconds(500), [this] { return stop_; });
                 if (stop_) break;
             }

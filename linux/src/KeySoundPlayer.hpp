@@ -265,6 +265,7 @@ private:
             }
             // Stream while keys/purr sound, then keep the device ~1.5 s for the next burst.
             int silentChunks = 0;
+            bool writeFailed = false;
             while (silentChunks < 150) {
                 {
                     std::lock_guard<std::mutex> lock(threadMutex_);
@@ -273,9 +274,19 @@ private:
                 triggerPendingPreviewReleaseIfDue();
                 silentChunks = mixer_.idle() ? silentChunks + 1 : 0;
                 mixer_.renderS16(pcm.data(), kChunk);
-                if (!writeChunk(pcm.data())) break;
+                if (!writeChunk(pcm.data())) {
+                    writeFailed = true;
+                    break;
+                }
             }
             closeDevice();
+            if (writeFailed) {
+                mixer_.clearVoices();
+                std::unique_lock<std::mutex> lock(threadMutex_);
+                hasPreviewRelease_ = false;
+                wake_.wait_for(lock, std::chrono::milliseconds(500), [this] { return stop_; });
+                if (stop_) break;
+            }
         }
         closeDevice();
     }

@@ -521,12 +521,18 @@ final class KeySoundEngine {
     /// Release the audio device ~2 s after the last sound so nothing stays open while idle.
     private func scheduleStop() {
         stopWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+        var work: DispatchWorkItem!
+        work = DispatchWorkItem { [weak self] in
+            guard let self, self.stopWork === work else { return }
+            self.stopWork = nil
             os_unfair_lock_lock(self.lock)
             let busy = !self.voices.isEmpty || self.purr.isActive
             os_unfair_lock_unlock(self.lock)
-            if !busy { self.stopEngine() }
+            if busy {
+                self.scheduleStop()
+            } else {
+                self.stopEngine()
+            }
         }
         stopWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)

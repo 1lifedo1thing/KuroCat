@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// key = canonical lowercase bundle ID (e.g. "com.apple.music", "com.spotify.client").
     private var passivePlayerPlaying: [String: Bool] = [:]
     private var musicNotifObservers: [NSObjectProtocol] = []
+    private var workspaceMusicObservers: [NSObjectProtocol] = []
     private var lastFullscreenCheckTime: CFTimeInterval = 0
     private var hiddenByFullscreen = false
     private var screensAsleep = false
@@ -189,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dnc = DistributedNotificationCenter.default()
         musicNotifObservers.forEach { dnc.removeObserver($0) }
         musicNotifObservers.removeAll()
+        let wsnc = NSWorkspace.shared.notificationCenter
+        workspaceMusicObservers.forEach { wsnc.removeObserver($0) }
+        workspaceMusicObservers.removeAll()
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
         renderTimer?.invalidate()
@@ -467,12 +471,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             musicNotifObservers.append(obs)
         }
+
+        // Clear stale passive state when a music player launches or exits/crashes so an old
+        // "Playing" or "Paused" broadcast never leaks into a newly launched process instance.
+        let wsnc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            let obs = wsnc.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                guard let self,
+                      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      let bid = app.bundleIdentifier,
+                      let canonical = Self.matchedMusicBundleID(bid) else { return }
+                self.musicNotifLock.lock()
+                self.passivePlayerPlaying.removeValue(forKey: canonical)
+                self.musicNotifLock.unlock()
+            }
+            workspaceMusicObservers.append(obs)
+        }
     }
 
     private func passiveStateSnapshot() -> [String: Bool] {
         musicNotifLock.lock()
-        defer { musicNotifLock.unlock() }
-        return passivePlayerPlaying
+        let snapshot = passivePlayerPlaying
+        musicNotifLock.unlock()
+        // Drop entries whose app has already exited (belt-and-suspenders alongside workspace hooks).
+        var cleaned: [String: Bool] = [:]
+        for (bundleID, isPlaying) in snapshot {
+            let stillRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+            if stillRunning {
+                cleaned[bundleID] = isPlaying
+            }
+        }
+        return cleaned
     }
 
     /// Detects whether a dedicated trusted music player is actively outputting audio.
