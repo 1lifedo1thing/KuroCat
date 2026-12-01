@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">KuroCat</title>
+  <desc id="desc">KuroCat: a black cat sitting at a keyboard, pressing keys K and C while its other paw rests on the mouse. Native desktop pet for macOS, Windows and Linux.</desc>
+  <defs>
+    <linearGradient id="desk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#D5DAD4"/>
+      <stop offset="1" stop-color="#B9C0BA"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#CAF240" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#CAF240" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="frame"><rect width="1200" height="420" rx="28"/></clipPath>
+  </defs>
+
+  <rect width="1200" height="420" rx="28" fill="url(#desk)"/>
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+    <text x="64" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="600" letter-spacing="2.4" fill="#4A504C">DESKTOP CAT PET · INPUT OVERLAY</text>
+    <text x="58" y="196" font-size="112" font-weight="800" letter-spacing="-4" fill="#16161A">KuroCat</text>
+    <text x="64" y="246" font-size="29" font-weight="500" fill="#2A2E2B">A tiny native black cat that types,</text>
+    <text x="64" y="284" font-size="29" font-weight="500" fill="#2A2E2B">mouses and games right along with you.</text>
+    <g transform="translate(64 312)">
+      <rect y="4" width="104" height="40" rx="9" fill="#16161A"/>
+      <rect width="104" height="38" rx="9" fill="#F4F2EA" stroke="#16161A" stroke-width="2"/>
+      <text x="52.0" y="26" text-anchor="middle" font-size="19" font-weight="600" fill="#16161A">macOS</text>
+    </g>
+    <g transform="translate(180 312)">
+      <rect y="4" width="124" height="40" rx="9" fill="#16161A"/>
+      <rect width="124" height="38" rx="9" fill="#F4F2EA" stroke="#16161A" stroke-width="2"/>
+      <text x="62.0" y="26" text-anchor="middle" font-size="19" font-weight="600" fill="#16161A">Windows</text>
+    </g>
+    <g transform="translate(316 312)">
+      <rect y="4" width="156" height="40" rx="9" fill="#16161A"/>
+      <rect width="156" height="38" rx="9" fill="#F4F2EA" stroke="#16161A" stroke-width="2"/>
+      <text x="78.0" y="26" text-anchor="middle" font-size="19" font-weight="600" fill="#16161A">Linux / UOS</text>
+    </g>
+    <text x="64" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#4A504C">~802 KB · no Electron · 100% local</text>
+  </g>
+  <g id="cat-scene" clip-path="url(#frame)">
+    <path d="M1010 300 C1060 296 1080 270 1092 246 C1100 230 1120 226 1126 240 C1130 250 1120 254 1112 258 C1100 282 1080 316 1012 322 Z" fill="#16161A"/>
+    <path d="M842 140 L834 62 Q836 52 846 58 L888 98 Q920 90 952 98 L994 58 Q1004 52 1006 62 L998 140
+             C1012 172 1010 200 1004 220 C1030 260 1036 300 1030 340 L812 340 C806 300 812 260 836 220 C830 200 828 172 842 140 Z" fill="#16161A"/>
+    <ellipse cx="882" cy="160" rx="21" ry="23" fill="#CAF240"/>
+    <ellipse cx="883" cy="160" rx="5.5" ry="17" fill="#16161A"/>
+    <circle cx="890" cy="150" r="3.2" fill="#FFFFFF" opacity="0.9"/>
+    <ellipse cx="958" cy="160" rx="21" ry="23" fill="#CAF240"/>
+    <ellipse cx="959" cy="160" rx="5.5" ry="17" fill="#16161A"/>
+    <circle cx="966" cy="150" r="3.2" fill="#FFFFFF" opacity="0.9"/>
+    <g stroke="#C9CCC9" stroke-width="1.6" stroke-linecap="round" fill="none">
+      <path d="M852 184 Q834 180.6 816 180"/>
+      <path d="M988 184 Q1006 180.6 1024 180"/>
+      <path d="M852 190 Q834 189.0 816 192"/>
+      <path d="M988 190 Q1006 189.0 1024 192"/>
+      <path d="M852 196 Q834 197.4 816 204"/>
+      <path d="M988 196 Q1006 197.4 1024 204"/>
+    </g>
+    <g stroke="#3A3B40" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M880 230 Q884 270 890 300"/>
+      <path d="M962 230 Q958 270 954 300"/>
+    </g>
+    <path d="M846 236 C826 264 804 296 782 326 C776 334 784 342 790 336 C814 308 842 280 862 256 Z" fill="#16161A"/>
+    <path d="M850 246 C830 272 810 300 790 322" stroke="#3A3B40" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <g id="mouse">
+      <ellipse cx="770" cy="362" rx="22" ry="28" fill="#1E1E22"/>
+      <ellipse cx="770" cy="358" rx="21" ry="27" fill="#FBFAF6" stroke="#16161A" stroke-width="2"/>
+      <path d="M770 344 L770 360" stroke="#F6B027" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <ellipse cx="778" cy="340" rx="11" ry="9" fill="#16161A"/>
+    <g id="keyboard" transform="rotate(4 975.0 352.0)">
+      <rect x="793" y="308" width="370" height="104" rx="12" fill="#000" opacity="0.18"/>
+      <rect x="790" y="300" width="370" height="104" rx="12" fill="#1E1E22"/>
+      <rect x="802.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="827.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="852.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="877.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="902.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="927.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="952.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="977.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1002.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1027.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1052.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1077.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1102.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1127.0" y="312.0" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="802.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="827.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="852.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="877.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <ellipse cx="887.5" cy="335.2" rx="34" ry="20" fill="url(#glow)"/>
+      <rect x="902.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="927.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="952.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="977.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1002.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1027.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1052.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <ellipse cx="1062.5" cy="335.2" rx="34" ry="20" fill="url(#glow)"/>
+      <rect x="1077.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1102.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1127.0" y="328.8" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="802.0" y="345.6" width="44.5" height="12.8" rx="2.6" fill="#F6B027"/>
+      <rect x="850.5" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="877.4" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="904.3" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="931.2" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="958.2" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="985.1" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1012.0" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1038.9" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1065.8" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1092.8" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1119.7" y="345.6" width="22.9" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1146.6" y="345.6" width="1.4" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="802.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="827.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="852.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="877.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="902.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="927.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="952.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="977.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1002.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1027.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1052.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1077.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1102.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1127.0" y="362.4" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="802.0" y="379.2" width="33.5" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="839.5" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="864.5" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="889.5" y="379.2" width="158.5" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1052.0" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1077.0" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1102.0" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F4F2EA"/>
+      <rect x="1127.0" y="379.2" width="21.0" height="12.8" rx="2.6" fill="#F6B027"/>
+    </g>
+    <ellipse cx="880" cy="318" rx="15" ry="12" fill="#16161A"/>
+    <rect x="865" y="290" width="30" height="28" fill="#16161A"/>
+    <ellipse cx="966" cy="318" rx="15" ry="12" fill="#16161A"/>
+    <rect x="951" y="290" width="30" height="28" fill="#16161A"/>
+    <g transform="translate(848 236)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+      <rect y="3" width="48" height="46" rx="10" fill="#16161A"/>
+      <rect width="48" height="44" rx="10" fill="#FFFFFF" stroke="#16161A" stroke-width="2.4"/>
+      <text x="24" y="31" text-anchor="middle" font-size="24" font-weight="700" fill="#16161A">K</text>
+    </g>
+    <g transform="translate(954 236)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+      <rect y="3" width="48" height="46" rx="10" fill="#16161A"/>
+      <rect width="48" height="44" rx="10" fill="#FFFFFF" stroke="#16161A" stroke-width="2.4"/>
+      <text x="24" y="31" text-anchor="middle" font-size="24" font-weight="700" fill="#16161A">C</text>
+    </g>
+  </g>
+</svg>
