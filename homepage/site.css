@@ -170,7 +170,7 @@ h1, h2, h3, p { margin: 0; }
   text-decoration: none; color: var(--ink);
   font-family: var(--disp); font-weight: 900; font-size: calc(38 * var(--u)); letter-spacing: -.02em;
 }
-.brand-mark { width: calc(40 * var(--u)); height: calc(40 * var(--u)); fill: var(--ink); }
+.brand-mark { display: block; width: calc(40 * var(--u)); height: calc(40 * var(--u)); fill: var(--ink); }
 .brand-mark .fill { fill: var(--ink); }
 .nav-pills {
   position: absolute; left: 50%; top: 0; transform: translateX(-50%);
