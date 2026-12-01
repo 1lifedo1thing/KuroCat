@@ -90,11 +90,11 @@ int main(int argc, char** argv) {
     const int px0 = 8, py0 = 226, px1 = 102, py1 = 300;
     const std::vector<unsigned char> idle = render(pose(true), out + "/trackpad-idle.png");
 
-    // A real trackpad shows nothing when clicked: the pad must stay pixel-identical.
+    // A real trackpad shows nothing when clicked: the whole frame must stay pixel-identical.
     CatPhysics p = pose(true); p.mousePressLeft.value = 1.0f;
-    CHECK(changedPixels(idle, render(p), px0, py0, px1, py1) == 0, "left click changes the trackpad");
+    CHECK(changedPixels(idle, render(p), 0, 0, 360, 320) == 0, "left click changes the frame");
     p = pose(true); p.mousePressRight.value = 1.0f; p.mousePressMiddle.value = 1.0f;
-    CHECK(changedPixels(idle, render(p), px0, py0, px1, py1) == 0, "right / middle click changes the trackpad");
+    CHECK(changedPixels(idle, render(p), 0, 0, 360, 320) == 0, "right / middle click changes the frame");
 
     // The paw follows the pointer's position on the glass.
     const Pt nearLeft = CatPhysics::trackpadQuadPoint(0.2f, 0.75f);
@@ -103,9 +103,11 @@ int main(int argc, char** argv) {
     const std::vector<unsigned char> touchRight = render(pose(true, nearRight), out + "/trackpad-touch-right.png");
     CHECK(changedPixels(touchLeft, touchRight, px0, py0, px1, py1) > 300, "paw does not follow the touch point");
 
-    // Scruff carry: the left paw brings the pad along with the keyboard.
+    // Scruff carry: the lifted left paw brings the pad along with the keyboard instead of the mouse.
     p = pose(true); p.scruffDrag.value = 1.0f; p.scruffSwing.value = 0.25f;
-    CHECK(changedPixels(idle, render(p, out + "/trackpad-lift.png"), 0, 0, 360, 320) > 20000, "lift pose did not change");
+    const std::vector<unsigned char> liftPad = render(p, out + "/trackpad-lift.png");
+    CatPhysics liftedMouse = pose(false); liftedMouse.scruffDrag.value = 1.0f; liftedMouse.scruffSwing.value = 0.25f;
+    CHECK(changedPixels(liftPad, render(liftedMouse), 0, 0, 360, 320) > 400, "lifted cat does not carry the trackpad");
 
     const std::vector<unsigned char> mouse = render(pose(false), out + "/mouse-reference.png");
     size_t opaque = 0;

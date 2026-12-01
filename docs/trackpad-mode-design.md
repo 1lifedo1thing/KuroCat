@@ -27,13 +27,13 @@
 
 ## 三端检测
 
-三端都把同一台物理设备的所有接口算作一个设备，触控板自带的鼠标兼容接口不算独立鼠标。
+三端都把同一台物理设备的所有接口算作一个设备：触控板自带的鼠标兼容接口、键盘自带的鼠标接口（多媒体键盘和 QMK 键盘常见）都不算独立鼠标。
 
 - macOS 用 `IOHIDManager` 按厂商 ID（蓝牙 `0x004C`、USB `0x05AC`）和 Generic Desktop 的鼠标、键盘用法匹配设备，名称含 trackpad / touchpad 即触控板；鼠标用法、非内置且 LocationID 不与键盘接口共用的算独立鼠标。不调用 `IOHIDManagerOpen`：未授权「输入监控」时它返回 `kIOReturnNotPermitted`，而设备匹配本身不需要 open。
-- Windows 在数位板的同一轮 Raw Input 扫描（每 2.5 秒）里归类所有指针设备。产品名（`HidD_GetProductString`）含 trackpad / touch pad，或 Digitizers 页的 Touch Pad 集合（`0x0D` / `0x05`）即触控板；鼠标集合按产品名和硬件 ID（路径中的 VID/PID 或 ACPI 硬件 ID，去掉接口与集合后缀）与触控板归为同一设备。远程桌面、软件和虚拟 HID（`ROOT#`、`SWD#`、`VIRTUAL`、`VHID`、`RDP_`）忽略。指针位置按所在显示器归一化。
-- Linux 每 2.5 秒扫描 `/sys/class/input/event*`，按物理设备路径归类：名称含 touchpad / trackpad，或 `BTN_TOOL_FINGER` 加 `ABS_MT_POSITION_X` / `ABS_X` 为触控板；`REL_X` + `REL_Y` + `BTN_LEFT`、不是触控板也不是小红点、所在物理设备没有键盘键的算独立鼠标。virtual、switch、buttons、hotkey 等合成节点忽略。
+- Windows 在数位板的同一轮 Raw Input 扫描（每 2.5 秒）里归类所有指针设备。产品名（`HidD_GetProductString`）含 trackpad / touch pad，或 Digitizers 页的 Touch Pad 集合（`0x0D` / `0x05`）即触控板；鼠标集合按产品名和硬件 ID（路径中的 VID/PID 或 ACPI 硬件 ID，去掉接口与集合后缀）与触控板归为同一设备，与键盘集合同硬件 ID 的也算键盘自带。远程桌面、软件和虚拟 HID（`ROOT#`、`SWD#`、`VIRTUAL`、`VHID`、`RDP_`）忽略。指针位置按所在显示器归一化。
+- Linux 每 2.5 秒扫描 `/sys/class/input/event*`，按物理设备加设备名归类：USB 设备归到 USB 设备一级（接口合并），蓝牙设备按各自的 HID 目录，虚拟节点各自独立；名称含 touchpad / trackpad，或 `BTN_TOOL_FINGER` 加 `ABS_MT_POSITION_X` / `ABS_X` 为触控板；`REL_X` + `REL_Y` + `BTN_LEFT`、不是触控板也不是小红点、同一物理设备没有键盘键的算独立鼠标。virtual、switch、buttons、hotkey 等合成节点忽略。
 
-Windows 的老式 PS/2 触控板不是 HID 设备、取不到产品名，会被当作鼠标，可改用「始终显示触控板」。
+已知限制：Windows 的老式 PS/2 触控板不是 HID 设备、取不到产品名，会被当作鼠标；一个接收器同时带键盘和鼠标时，Windows 把二者算作同一设备，鼠标不会被识别为独立鼠标，可改用「始终显示触控板」或「始终显示鼠标」；Linux 和数位板一样按整个 X 屏幕归一化，多屏时单个屏幕只覆盖板面的一部分。
 
 ## 测试
 

@@ -3438,7 +3438,7 @@ static gboolean onFrameTick(gpointer) {
         float earTwitch = 0.0f;
         float hunt = 0.0f, dizzy = 0.0f, anger = 0.0f, petHead = 0.0f, petBody = 0.0f;
         size_t floatingKeycaps = 0, tabletTrail = 0;
-        bool skinSwapping = false;
+        bool skinSwapping = false, trackpadActive = false;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3455,6 +3455,7 @@ static gboolean onFrameTick(gpointer) {
 
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
+        || s_lastDrawn.trackpadActive != ph.isTrackpadActive
         || want < 50
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3490,6 +3491,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.winW = winW; s_lastDrawn.winH = winH;
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
+        s_lastDrawn.trackpadActive = ph.isTrackpadActive;
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;

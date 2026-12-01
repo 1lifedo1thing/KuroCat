@@ -1333,13 +1333,13 @@ enum CatRenderer {
         let kbSkin: KeyboardSkinSpec
         let scale: CGSize
     }
-    private static var cachedTrackpad: (key: TrackpadCacheKey, bitmap: KeyboardBitmap, glass: CGPath)?
+    private static var cachedTrackpad: (key: TrackpadCacheKey, bitmap: KeyboardBitmap)?
 
     /// Shadow, aluminium side and glass are identical every frame, so they are cached per (skin, scale).
     /// Like the real Magic Trackpad: one sheet of white glass covering the whole top, metal only on the side.
-    private static func trackpadBase(kbSkin: KeyboardSkinSpec, scale: CGSize) -> (bitmap: KeyboardBitmap, glass: CGPath)? {
+    private static func trackpadBase(kbSkin: KeyboardSkinSpec, scale: CGSize) -> KeyboardBitmap? {
         let key = TrackpadCacheKey(kbSkin: kbSkin, scale: scale)
-        if let cached = cachedTrackpad, cached.key == key { return (cached.bitmap, cached.glass) }
+        if let cached = cachedTrackpad, cached.key == key { return cached.bitmap }
         let tl = CatPhysics.trackpadQuadPoint(u: 0, v: 0)
         let tr = CatPhysics.trackpadQuadPoint(u: 1, v: 0)
         let br = CatPhysics.trackpadQuadPoint(u: 1, v: 1)
@@ -1375,14 +1375,14 @@ enum CatRenderer {
             tctx.addPath(glass)
             tctx.strokePath()
         }) else { return nil }
-        cachedTrackpad = (key, bitmap, glass)
-        return (bitmap, glass)
+        cachedTrackpad = (key, bitmap)
+        return bitmap
     }
 
     /// Takes the mouse's place beside the keyboard. Like a real trackpad it looks the same whatever the
     /// user does with it: clicks and scrolls leave no mark on the glass.
     private static func drawTrackpad(in ctx: CGContext, kbSkin: KeyboardSkinSpec) {
-        trackpadBase(kbSkin: kbSkin, scale: currentRasterScale(in: ctx))?.bitmap.draw(in: ctx)
+        trackpadBase(kbSkin: kbSkin, scale: currentRasterScale(in: ctx))?.draw(in: ctx)
     }
 
     // MARK: - Mini 2.5D Graphics Tablet & Stylus (数位板与触控笔)

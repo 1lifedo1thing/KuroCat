@@ -248,15 +248,20 @@ public:
             tabletHardwareFound_ = trackpadFound_ = standaloneMouseFound_ = false;
             return;
         }
-        // One scan classifies every pointer device: tablets, the trackpad and the mice that are not the trackpad itself
+        // One scan classifies every pointer device: tablets, the trackpad and the mice that are neither the
+        // trackpad's own mouse collection nor a keyboard's (keyboards routinely expose one for media keys)
         bool tablet = false, trackpad = false;
-        std::vector<std::wstring> trackpadIds;
+        std::vector<std::wstring> trackpadIds, keyboardIds;
         std::vector<std::pair<std::wstring, bool>> mice; // hardware id, whether its own name says trackpad
         for (UINT i = 0; i < numDevices; ++i) {
             const HANDLE dev = list[i].hDevice;
-            if (list[i].dwType != RIM_TYPEHID && list[i].dwType != RIM_TYPEMOUSE) continue;
+            if (list[i].dwType != RIM_TYPEHID && list[i].dwType != RIM_TYPEMOUSE && list[i].dwType != RIM_TYPEKEYBOARD) continue;
             std::wstring path = devicePath(dev);
             if (isVirtualDevicePath(path)) continue;
+            if (list[i].dwType == RIM_TYPEKEYBOARD) {
+                keyboardIds.push_back(deviceHardwareId(path));
+                continue;
+            }
             bool namedPad = isTrackpadName(deviceProduct(dev));
             if (list[i].dwType == RIM_TYPEHID) {
                 if (isExternalTabletDevice(dev)) tablet = true;
@@ -265,14 +270,15 @@ public:
                     trackpadIds.push_back(deviceHardwareId(path));
                 }
             } else {
+                if (namedPad) trackpad = true;
                 mice.emplace_back(deviceHardwareId(path), namedPad);
             }
         }
-        // A trackpad usually enumerates a plain mouse collection beside its digitizer one: that is still the trackpad
         bool mouse = false;
         for (const auto& m : mice) {
             if (m.second) continue;
-            if (std::find(trackpadIds.begin(), trackpadIds.end(), m.first) == trackpadIds.end()) mouse = true;
+            if (std::find(trackpadIds.begin(), trackpadIds.end(), m.first) != trackpadIds.end()) continue;
+            if (std::find(keyboardIds.begin(), keyboardIds.end(), m.first) == keyboardIds.end()) mouse = true;
         }
         tabletHardwareFound_ = tablet;
         trackpadFound_ = trackpad;

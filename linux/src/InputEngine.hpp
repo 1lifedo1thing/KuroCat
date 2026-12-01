@@ -368,13 +368,42 @@ public:
     // A mouse node only counts as a standalone mouse when its physical device has neither keys nor a pad
     // among its event nodes — keyboards routinely expose a mouse collection for media keys, and laptops
     // hang the trackpoint next to the touchpad.
+
+    /// The physical device behind an event node, keyed with the device's name. The kernel splits one HID device
+    /// into an inputN node per collection, so the node's own directory is not enough: USB devices group at the
+    /// USB device (interfaces included), Bluetooth devices at their HID directory, virtual input nodes stay
+    /// separate. The name tells the devices behind one receiver apart; a touchpad's mouse emulation node only
+    /// differs from the touchpad node by its suffix.
+    static std::string physicalDeviceKey(const std::string& devicePath, std::string name) {
+        char resolved[4096] = {};
+        const std::string real = realpath(devicePath.c_str(), resolved) ? resolved : devicePath;
+        const size_t inputPos = real.rfind("/input/input");
+        const std::string hidDir = inputPos == std::string::npos ? real : real.substr(0, inputPos);
+        std::string key = hidDir;
+        if (hidDir == "/sys/devices/virtual") {
+            key = real;
+        } else if (hidDir.compare(hidDir.rfind('/') + 1, 5, "0005:") != 0) {   // not Bluetooth
+            // "1-2" or "1-2.3" is a USB device; its interfaces are "1-2:1.1" and PCI addresses carry ':' too
+            for (size_t pos = real.find('/'); pos < inputPos; pos = real.find('/', pos + 1)) {
+                const size_t next = real.find('/', pos + 1);
+                const std::string segment = real.substr(pos + 1, next - pos - 1);
+                if (std::isdigit((unsigned char)segment[0]) && segment.find('-') != std::string::npos && segment.find(':') == std::string::npos) key = real.substr(0, next);
+                if (next == std::string::npos) break;
+            }
+        }
+        for (const char* suffix : { " mouse", " touchpad", " trackpad" }) {
+            const std::string s = suffix;
+            if (name.size() > s.size() && name.compare(name.size() - s.size(), s.size(), s) == 0) name.erase(name.size() - s.size());
+        }
+        return key + "|" + name;
+    }
+
     void refreshPointerPresence(double now) {
         lastPointerScanTime_ = now;
         struct Node { bool keyboard = false, mouse = false, pad = false; };
         std::unordered_map<std::string, Node> devices;   // keyed by the physical device behind the event nodes
         if (DIR* dir = opendir("/sys/class/input")) {
             struct dirent* ent = nullptr;
-            char linkTarget[4096];
             while ((ent = readdir(dir)) != nullptr) {
                 if (std::strncmp(ent->d_name, "event", 5) != 0) continue;
                 std::string devBase = std::string("/sys/class/input/") + ent->d_name + "/device";
@@ -401,8 +430,7 @@ public:
                 const bool keyboard = hasEvdevCapBit(keyCaps, KEY_A);
                 if (!pad && !mouse && !keyboard) continue;
 
-                const ssize_t len = readlink(devBase.c_str(), linkTarget, sizeof(linkTarget) - 1);
-                Node& node = devices[len > 0 ? std::string(linkTarget, (size_t)len) : devBase];
+                Node& node = devices[physicalDeviceKey(devBase, name)];
                 node.pad = node.pad || pad;
                 node.mouse = node.mouse || mouse;
                 node.keyboard = node.keyboard || keyboard;

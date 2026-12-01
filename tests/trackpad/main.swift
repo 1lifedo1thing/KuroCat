@@ -97,11 +97,11 @@ let wholeCanvas = CGRect(x: 0, y: 0, width: 360, height: 320)
 var p = pose(true)
 let idle = pixels(render(p)); save(render(p), "trackpad-idle.png")
 
-// A real trackpad shows nothing when clicked: the pad must stay pixel-identical.
+// A real trackpad shows nothing when clicked: the whole frame must stay pixel-identical.
 p = pose(true); p.mousePressLeft.value = 1
-precondition(changedPixels(idle, pixels(render(p)), in: padRect) == 0, "Left click changes the trackpad")
+precondition(changedPixels(idle, pixels(render(p)), in: wholeCanvas) == 0, "Left click changes the frame")
 p = pose(true); p.mousePressRight.value = 1; p.mousePressMiddle.value = 1
-precondition(changedPixels(idle, pixels(render(p)), in: padRect) == 0, "Right / middle click changes the trackpad")
+precondition(changedPixels(idle, pixels(render(p)), in: wholeCanvas) == 0, "Right / middle click changes the frame")
 
 // The paw follows the pointer's position on the glass.
 let nearLeft = CatPhysics.trackpadQuadPoint(u: 0.2, v: 0.75)
@@ -110,10 +110,11 @@ let touchLeft = pixels(render(pose(true, touch: nearLeft))); save(render(pose(tr
 let touchRight = pixels(render(pose(true, touch: nearRight))); save(render(pose(true, touch: nearRight)), "trackpad-touch-right.png")
 precondition(changedPixels(touchLeft, touchRight, in: padRect) > 300, "Paw does not follow the touch point")
 
-// Scruff carry: the left paw brings the pad along with the keyboard.
+// Scruff carry: the lifted left paw brings the pad along with the keyboard instead of the mouse.
 p = pose(true); p.scruffDrag.value = 1; p.scruffSwing.value = 0.25
-precondition(changedPixels(idle, pixels(render(p)), in: wholeCanvas) > 20000, "Lift pose did not change")
-save(render(p), "trackpad-lift.png")
+let liftPad = pixels(render(p)); save(render(p), "trackpad-lift.png")
+var liftedMouse = pose(false); liftedMouse.scruffDrag.value = 1; liftedMouse.scruffSwing.value = 0.25
+precondition(changedPixels(liftPad, pixels(render(liftedMouse)), in: wholeCanvas) > 400, "Lifted cat does not carry the trackpad")
 
 let mouse = pixels(render(pose(false))); save(render(pose(false)), "mouse-reference.png")
 precondition(mouse.filter { $0 != 0 }.count > 10000, "Empty render")

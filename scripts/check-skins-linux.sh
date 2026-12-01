@@ -17,6 +17,13 @@ git -C "$ROOT" show "$BASE_COMMIT:shared/CoatPatterns.hpp" > "$WORK/base/shared/
 
 # Same optimisation level as linux/build.sh so floating-point contraction matches the shipped binary.
 read -r -a GTK <<< "$(pkg-config --cflags --libs gtk+-3.0 cairo)"
+
+g++ -std=c++17 "$ROOT/tests/skin-format/parse_test.cpp" -o "$WORK/parse_test"
+(cd "$ROOT" && "$WORK/parse_test")
+
+g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I "$ROOT/linux/src" "$ROOT/tests/linux-render/render_trackpad.cpp" "${GTK[@]}" -o "$WORK/render_trackpad"
+"$WORK/render_trackpad" "$WORK/trackpad"
+
 g++ -std=c++17 -O2 -I "$WORK/base/linux/src" "$ROOT/tests/linux-render/render_poses.cpp" "${GTK[@]}" -o "$WORK/render_before"
 g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I "$ROOT/linux/src" "$ROOT/tests/linux-render/render_poses.cpp" "${GTK[@]}" -o "$WORK/render_after"
 "$WORK/render_before" "$WORK/before" > /dev/null
@@ -32,9 +39,3 @@ for f in "$WORK/before"/*; do
     n=$((n + 1))
 done
 echo "PASS: $n built-in frames + petting hit maps are byte-identical to $BASE_COMMIT"
-
-g++ -std=c++17 "$ROOT/tests/skin-format/parse_test.cpp" -o "$WORK/parse_test"
-(cd "$ROOT" && "$WORK/parse_test")
-
-g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I "$ROOT/linux/src" "$ROOT/tests/linux-render/render_trackpad.cpp" "${GTK[@]}" -o "$WORK/render_trackpad"
-"$WORK/render_trackpad" "$WORK/trackpad"
