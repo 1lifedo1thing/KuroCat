@@ -74,18 +74,22 @@ public:
     void keyUp(bool wide) { play(false, wide); }
 
     // Short press + release, used when the user picks a switch type in settings.
+    // Release is driven by the owned audio worker thread (no detached thread / UAF risk).
     void preview() {
         play(true, false);
-        std::thread([this] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(90));
-            play(false, false);
-        }).detach();
+        {
+            std::lock_guard<std::mutex> lock(threadMutex_);
+            hasPreviewRelease_ = true;
+            previewReleaseAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(90);
+        }
+        wakeAudio();
     }
 
     void shutdown() {
         {
             std::lock_guard<std::mutex> lock(threadMutex_);
             stop_ = true;
+            hasPreviewRelease_ = false;
         }
         wake_.notify_all();
         if (thread_.joinable()) thread_.join();
@@ -98,10 +102,22 @@ private:
     void wakeAudio() {
         {
             std::lock_guard<std::mutex> lock(threadMutex_);
-            if (stop_ || unavailable_) return;
+            if (stop_) return;
             if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
         }
         wake_.notify_all();
+    }
+
+    void triggerPendingPreviewReleaseIfDue() {
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> lock(threadMutex_);
+            if (hasPreviewRelease_ && std::chrono::steady_clock::now() >= previewReleaseAt_) {
+                hasPreviewRelease_ = false;
+                due = true;
+            }
+        }
+        if (due) play(false, false);
     }
 
     void play(bool down, bool wide) {
@@ -125,9 +141,10 @@ private:
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(threadMutex_);
-                wake_.wait(lock, [this] { return stop_ || !mixer_.idle(); });
+                wake_.wait(lock, [this] { return stop_ || !mixer_.idle() || hasPreviewRelease_; });
                 if (stop_) break;
             }
+            triggerPendingPreviewReleaseIfDue();
             WAVEFORMATEX fmt = {};
             fmt.wFormatTag = WAVE_FORMAT_PCM;
             fmt.nChannels = 1;
@@ -138,37 +155,60 @@ private:
             HWAVEOUT wo = nullptr;
             if (!done || waveOutOpen(&wo, WAVE_MAPPER, &fmt, reinterpret_cast<DWORD_PTR>(done), 0,
                                      CALLBACK_EVENT) != MMSYSERR_NOERROR) {
-                std::lock_guard<std::mutex> lock(threadMutex_);
-                unavailable_ = true;  // no output device: stay silent from now on
-                break;
+                // Transient device failure (e.g. audio device switch / unplugged headphones):
+                // drop stale keystrokes and retry after a short backoff instead of silencing forever.
+                mixer_.clearVoices();
+                std::unique_lock<std::mutex> lock(threadMutex_);
+                hasPreviewRelease_ = false;
+                wake_.wait_for(lock, std::chrono::milliseconds(1500), [this] { return stop_; });
+                if (stop_) break;
+                continue;
             }
+            bool prepOk = true;
+            int preparedCount = 0;
             for (int i = 0; i < kBuffers; ++i) {
                 hdr[i] = {};
                 hdr[i].lpData = reinterpret_cast<LPSTR>(pcm.data() + static_cast<size_t>(i) * kChunk);
                 hdr[i].dwBufferLength = kChunk * sizeof(int16_t);
-                waveOutPrepareHeader(wo, &hdr[i], sizeof(WAVEHDR));
+                if (waveOutPrepareHeader(wo, &hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                    prepOk = false;
+                    break;
+                }
+                ++preparedCount;
                 hdr[i].dwFlags |= WHDR_DONE;  // all free to fill
             }
-            // Stream while keys sound, then keep the device ~1.5 s for the next burst.
+            // Stream while keys/purr sound, then keep the device ~1.5 s for the next burst.
             int silentChunks = 0;
             bool stopping = false;
-            while (silentChunks < 150 && !stopping) {
+            bool writeFailed = !prepOk;
+            while (!writeFailed && silentChunks < 150 && !stopping) {
+                triggerPendingPreviewReleaseIfDue();
                 bool wrote = false;
                 for (int i = 0; i < kBuffers; ++i) {
                     if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
                     silentChunks = mixer_.idle() ? silentChunks + 1 : 0;
                     mixer_.renderS16(pcm.data() + static_cast<size_t>(i) * kChunk, kChunk);
                     hdr[i].dwFlags &= ~WHDR_DONE;
-                    waveOutWrite(wo, &hdr[i], sizeof(WAVEHDR));
+                    if (waveOutWrite(wo, &hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                        writeFailed = true;
+                        break;
+                    }
                     wrote = true;
                 }
-                if (!wrote) WaitForSingleObject(done, 50);
+                if (!writeFailed && !wrote) WaitForSingleObject(done, 50);
                 std::lock_guard<std::mutex> lock(threadMutex_);
                 stopping = stop_;
             }
             waveOutReset(wo);
-            for (int i = 0; i < kBuffers; ++i) waveOutUnprepareHeader(wo, &hdr[i], sizeof(WAVEHDR));
+            for (int i = 0; i < preparedCount; ++i) waveOutUnprepareHeader(wo, &hdr[i], sizeof(WAVEHDR));
             waveOutClose(wo);
+            if (writeFailed) {
+                mixer_.clearVoices();
+                std::unique_lock<std::mutex> lock(threadMutex_);
+                hasPreviewRelease_ = false;
+                wake_.wait_for(lock, std::chrono::milliseconds(500), [this] { return stop_; });
+                if (stop_) break;
+            }
         }
         if (done) CloseHandle(done);
     }
@@ -185,5 +225,6 @@ private:
     std::condition_variable wake_;
     std::thread thread_;
     bool stop_ = false;
-    bool unavailable_ = false;
+    bool hasPreviewRelease_ = false;
+    std::chrono::steady_clock::time_point previewReleaseAt_{};
 };

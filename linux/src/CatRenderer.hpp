@@ -122,14 +122,23 @@ public:
 
     void insert(uint64_t key, cairo_surface_t* surf) {
         if (!surf) return;
-        if (cache_.size() >= 48) clear();
         auto it = cache_.find(key);
         if (it != cache_.end()) {
             if (it->second) cairo_surface_destroy(it->second);
             it->second = surf;
-        } else {
-            cache_.emplace(key, surf);
+            return;
         }
+        while (cache_.size() >= 256 && !fifo_.empty()) {
+            uint64_t evictKey = fifo_.front();
+            fifo_.erase(fifo_.begin());
+            auto eit = cache_.find(evictKey);
+            if (eit != cache_.end()) {
+                if (eit->second) cairo_surface_destroy(eit->second);
+                cache_.erase(eit);
+            }
+        }
+        cache_.emplace(key, surf);
+        fifo_.push_back(key);
     }
 
     ~BakedSurfaceCache() { clear(); }
@@ -140,11 +149,13 @@ private:
             if (kv.second) cairo_surface_destroy(kv.second);
         }
         cache_.clear();
+        fifo_.clear();
     }
     std::unordered_map<uint64_t, cairo_surface_t*> cache_;
+    std::vector<uint64_t> fifo_;
 };
 
-inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, size_t count, double pixelScale) {
+inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, size_t count, double pixelScale, uint64_t poseHash = 0) {
     uint64_t h = 14695981039346656037ULL;
     auto mix = [&](uint64_t v) {
         h ^= v;
@@ -154,6 +165,7 @@ inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, siz
     mix(partTag);
     mix((uint64_t)count);
     mix((uint64_t)std::llround(pixelScale * 100.0));
+    mix(poseHash);
     return h;
 }
 } // namespace detail
@@ -2810,8 +2822,18 @@ private:
                 cairo_paint(cr);
                 cairo_restore(cr);
 
-                // 2) Bake Head/Skull regions + marks in local Head space
-                uint64_t headKey = detail::hashSkinPartKey(skin.id, 2, skin.marks.size() + skin.regions.size(), bakeScale);
+                // 2) Bake Head/Skull regions + marks in local Head space (quantized head pose so stripes follow head turn/nod/tilt)
+                uint64_t headPoseHash = 14695981039346656037ULL;
+                auto mixPose = [&](uint64_t v) {
+                    headPoseHash ^= v;
+                    headPoseHash *= 1099511628211ULL;
+                };
+                mixPose((uint64_t)std::llround(yaw * 40.0));
+                mixPose((uint64_t)std::llround(pitch * 40.0));
+                mixPose((uint64_t)std::llround(hTilt * 40.0));
+                mixPose((uint64_t)std::llround(hs * 100.0));
+                mixPose(skin.headSurface == SkinHeadSurface::Dome ? 1ULL : 0ULL);
+                uint64_t headKey = detail::hashSkinPartKey(skin.id, 2, skin.marks.size() + skin.regions.size(), bakeScale, headPoseHash);
                 cairo_surface_t* headSurf = detail::BakedSurfaceCache::instance().find(headKey);
                 const int hw = (int)std::ceil(240.0 * bakeScale);
                 const int hh = (int)std::ceil(240.0 * bakeScale);

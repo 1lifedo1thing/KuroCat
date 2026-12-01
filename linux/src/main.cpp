@@ -28,6 +28,7 @@
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "../../shared/MusicPlayers.hpp"
 
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -41,7 +42,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.0"
+#define KUROCAT_VERSION_STR "1.7.1"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -2342,11 +2343,12 @@ static void showSettingsWindow() {
         gtk_widget_set_hexpand(app.setKeySoundCombo, TRUE);
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("关闭", "Off", "Выкл."));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("红轴（线性 · 沉稳）", "Linear (Red Switch)", "Линейные (красные)"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("茶轴（段落 · 柔和）", "Tactile (Brown Switch)", "Тактильные (коричневые)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("茶轴（段落 · 温润）", "Tactile (Brown Switch)", "Тактильные (коричневые)"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("麻将音（厚润 · 咯哒）", "Mahjong (Marbly Thock)", "Маджонг (гулкий клик)"));
         g_signal_connect(app.setKeySoundCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
-            g_app->settings.keySoundProfile = std::clamp((int)gtk_combo_box_get_active(cb), 0, 3);
+            g_app->settings.keySoundProfile = std::clamp((int)gtk_combo_box_get_active(cb), 0, 4);
             g_app->settings.save();
             g_app->keySound.configure(g_app->settings.keySoundProfile, g_app->settings.keySoundVolume);
             g_app->keySound.preview();
@@ -2605,18 +2607,15 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n"
-        "• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n"
-        "• 换肤过渡动画：切换皮肤新增滑入顶头换位动画（外观设置可关闭）。\n\n"
-        "• 图标与高分屏修复：全新耳机小黑猫图标；统一 Linux X11 高 DPI 下光标与抚摸命中坐标。",
-        "• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n"
-        "• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n"
-        "• Skin Swap Transition: Smooth slide-in/head-bump transition when switching skins (toggleable in Settings).\n\n"
-        "• Brand Icon & HiDPI Fixes: New headphone-cat icon and unified X11 root coordinates for cursor tracking and petting on HiDPI displays.",
-        "• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n"
-        "• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n"
-        "• Плавная смена скина: анимация при переключении скина.\n\n"
-        "• Новый значок и HiDPI: обновлённый значок кота в наушниках и точные координаты X11 при масштабировании."
+        "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或全局 ALSA/PipeWire 占麦误触发戴耳机，仅在白名单音乐播放器通过 MPRIS 播放时戴上耳机。\n\n"
+        "• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
+        "• 音频与渲染修复：修复自定义皮肤头部花纹转头时冻结偏移、ALSA 异常恢复丢音频块、设备临时不可用后永久静音以及呼噜音量为 0 仍占声卡问题。",
+        "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and generic ALSA/PipeWire playback no longer trigger headphones; headphones now require a trusted MPRIS music player with Playing status.\n\n"
+        "• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
+        "• Audio & Rendering Fixes: Fixed frozen head markings when turning head on custom skins, ALSA recovery frame drops, permanent mute after transient device unavailability, and zero-volume purr holding the audio device.",
+        "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и фоновые процессы больше не включают наушники — проверяется статус Playing в MPRIS у доверенных плееров.\n\n"
+        "• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
+        "• Исправления звука и графики: устранено замирание узоров головы при повороте в пользовательских скинах, потеря кадров ALSA при восстановлении и удержание аудиоустройства при нулевой громкости."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
@@ -3128,43 +3127,24 @@ static gboolean onWindowStateEvent(GtkWidget*, GdkEventWindowState* ev, gpointer
     return FALSE;
 }
 
-/// Fast, zero-dependency fallback for browsers & video players that do not expose MPRIS:
-/// checks ALSA/PipeWire playback PCM subdevices (/proc/asound/card*/pcm*p/sub*/status) for RUNNING state.
-static bool isAlsaPlaybackRunning() {
-    DIR* asound = opendir("/proc/asound");
-    if (!asound) return false;
-    bool running = false;
-    struct dirent* cardEnt = nullptr;
-    while (!running && (cardEnt = readdir(asound)) != nullptr) {
-        if (std::strncmp(cardEnt->d_name, "card", 4) != 0) continue;
-        std::string cardPath = std::string("/proc/asound/") + cardEnt->d_name;
-        DIR* cardDir = opendir(cardPath.c_str());
-        if (!cardDir) continue;
-        struct dirent* pcmEnt = nullptr;
-        while (!running && (pcmEnt = readdir(cardDir)) != nullptr) {
-            size_t len = std::strlen(pcmEnt->d_name);
-            // Match playback streams only: pcm*p (excludes capture streams pcm*c)
-            if (len < 5 || std::strncmp(pcmEnt->d_name, "pcm", 3) != 0 || pcmEnt->d_name[len - 1] != 'p') continue;
-            std::string pcmPath = cardPath + "/" + pcmEnt->d_name;
-            DIR* pcmDir = opendir(pcmPath.c_str());
-            if (!pcmDir) continue;
-            struct dirent* subEnt = nullptr;
-            while (!running && (subEnt = readdir(pcmDir)) != nullptr) {
-                if (std::strncmp(subEnt->d_name, "sub", 3) != 0) continue;
-                std::ifstream st(pcmPath + "/" + subEnt->d_name + "/status");
-                std::string line;
-                if (std::getline(st, line) && line.find("RUNNING") != std::string::npos) {
-                    running = true;
-                }
-            }
-            closedir(pcmDir);
-        }
-        closedir(cardDir);
+static std::string readLinuxProcBasename(uint32_t pid) {
+    if (pid == 0) return {};
+    char exePath[PATH_MAX] = {};
+    const std::string linkPath = "/proc/" + std::to_string(pid) + "/exe";
+    const ssize_t n = readlink(linkPath.c_str(), exePath, sizeof(exePath) - 1);
+    if (n > 0) {
+        exePath[n] = '\0';
+        const char* slash = std::strrchr(exePath, '/');
+        return slash ? std::string(slash + 1) : std::string(exePath);
     }
-    closedir(asound);
-    return running;
+    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+    std::string line;
+    if (std::getline(comm, line)) return line;
+    return {};
 }
 
+/// Detect playback strictly from a trusted dedicated music player exposing MPRIS over D-Bus.
+/// Excludes KuroCat itself and never falls back to whole-device ALSA/PipeWire occupancy.
 static bool isMprisMusicPlaying() {
     static GDBusConnection* bus = nullptr;
     if (!bus) {
@@ -3180,6 +3160,7 @@ static bool isMprisMusicPlaying() {
     if (err) { g_error_free(err); return false; }
     if (!namesVar) return false;
 
+    const uint32_t ownPid = static_cast<uint32_t>(getpid());
     bool playing = false;
     GVariantIter* iter = nullptr;
     g_variant_get(namesVar, "(as)", &iter);
@@ -3187,6 +3168,49 @@ static bool isMprisMusicPlaying() {
     while (iter && g_variant_iter_loop(iter, "&s", &name)) {
         if (playing) continue;
         if (!name || std::strncmp(name, "org.mpris.MediaPlayer2.", 23) != 0) continue;
+
+        guint32 ownerPid = 0;
+        {
+            GError* pidErr = nullptr;
+            GVariant* pidVar = g_dbus_connection_call_sync(
+                bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID", g_variant_new("(s)", name),
+                G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &pidErr);
+            if (pidErr) {
+                g_error_free(pidErr);
+            } else if (pidVar) {
+                g_variant_get(pidVar, "(u)", &ownerPid);
+                g_variant_unref(pidVar);
+            }
+        }
+        if (ownerPid != 0 && ownerPid == ownPid) continue;
+
+        std::string desktopEntry;
+        {
+            GError* dErr = nullptr;
+            GVariant* dProp = g_dbus_connection_call_sync(
+                bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
+                g_variant_new("(ss)", "org.mpris.MediaPlayer2", "DesktopEntry"),
+                G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &dErr);
+            if (dErr) {
+                g_error_free(dErr);
+            } else if (dProp) {
+                GVariant* inner = nullptr;
+                g_variant_get(dProp, "(v)", &inner);
+                if (inner) {
+                    if (g_variant_is_of_type(inner, G_VARIANT_TYPE_STRING)) {
+                        const gchar* s = g_variant_get_string(inner, nullptr);
+                        if (s) desktopEntry = s;
+                    }
+                    g_variant_unref(inner);
+                }
+                g_variant_unref(dProp);
+            }
+        }
+
+        const std::string procName = readLinuxProcBasename(ownerPid);
+        if (!kuro_music::isTrustedLinuxMprisPlayer(name, desktopEntry, procName)) continue;
+
         GError* pErr = nullptr;
         GVariant* prop = g_dbus_connection_call_sync(
             bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
@@ -3219,22 +3243,21 @@ static std::thread g_musicPollerThread;
 static void startMusicPoller() {
     if (g_musicPollerRunning.exchange(true)) return;
     g_musicPollerThread = std::thread([]() {
-        double audioSustainedSince = 0.0;
+        double lastPlayingSeen = 0.0;
         while (g_musicPollerRunning.load()) {
             if (!g_musicCheckEnabled.load()) {
-                audioSustainedSince = 0.0;
+                lastPlayingSeen = 0.0;
                 g_musicPlayingCached.store(false);
             } else {
-                double now = nowSeconds();
+                const double now = nowSeconds();
                 if (isMprisMusicPlaying()) {
-                    audioSustainedSince = now - 2.0;
+                    lastPlayingSeen = now;
                     g_musicPlayingCached.store(true);
-                } else if (isAlsaPlaybackRunning()) {
-                    if (audioSustainedSince == 0.0) audioSustainedSince = now;
-                    g_musicPlayingCached.store((now - audioSustainedSince) >= 1.2);
                 } else {
-                    audioSustainedSince = 0.0;
-                    g_musicPlayingCached.store(false);
+                    const bool wasPlaying = g_musicPlayingCached.load();
+                    if (!wasPlaying || (now - lastPlayingSeen) >= 1.8) {
+                        g_musicPlayingCached.store(false);
+                    }
                 }
             }
             for (int i = 0; i < 9 && g_musicPollerRunning.load(); ++i) {

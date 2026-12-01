@@ -2,6 +2,7 @@
 //   c++ -std=c++17 -O2 -I shared tests/key-sound/key_sound_test.cpp -o /tmp/key_sound_test && /tmp/key_sound_test [wav_dir]
 // With a directory argument the test also writes one sample WAV per switch type there.
 #include "KeySound.hpp"
+#include "MusicPlayers.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -45,8 +46,9 @@ int main(int argc, char** argv) {
     CHECK(synthesize(Profile::Off, true, false, 1).samples.empty(), "Off must be silent");
     CHECK(profileFromInt(7) == Profile::Off && profileFromInt(-1) == Profile::Off, "out-of-range -> Off");
     CHECK(profileFromInt(3) == Profile::Clicky, "3 -> Clicky");
+    CHECK(profileFromInt(4) == Profile::Mahjong, "4 -> Mahjong");
 
-    for (int p = 1; p <= 3; ++p) {
+    for (int p = 1; p <= 4; ++p) {
         for (int kind = 0; kind < 4; ++kind) {
             const bool down = (kind & 1) == 0, wide = (kind & 2) != 0;
             Clip a = synthesize(static_cast<Profile>(p), down, wide, 3);
@@ -57,7 +59,9 @@ int main(int argc, char** argv) {
             CHECK(a.samples == b.samples, "profile %d kind %d not deterministic", p, kind);
             CHECK(a.samples != c.samples, "profile %d kind %d variants identical", p, kind);
             const float peak = peakOf(a.samples);
-            CHECK(peak > 0.3f && peak <= 1.0f, "profile %d kind %d peak %.3f", p, kind, peak);
+            const float maxAllowed = down ? 0.365f : 0.185f;
+            const float minExpected = down ? 0.10f : 0.04f;
+            CHECK(peak >= minExpected && peak <= maxAllowed, "profile %d kind %d peak %.3f", p, kind, peak);
             CHECK(std::fabs(a.samples.back()) < 0.01f, "profile %d kind %d ends on a click", p, kind);
             for (float v : a.samples) {
                 if (!std::isfinite(v)) { CHECK(false, "non-finite sample"); break; }
@@ -132,11 +136,40 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 250 && !purrMixer.idle(); ++i) purrMixer.render(buf.data(), 480);
     CHECK(purrMixer.idle(), "purr preview did not drain");
 
+    // Zero purr volume must fade out and release the audio device (idle == true) even with active target.
+    purrMixer.setPurr(1.0f, volumeGain(70));
+    for (int i = 0; i < 20; ++i) purrMixer.render(buf.data(), 480);
+    CHECK(!purrMixer.idle(), "purr must be active before muting volume");
+    purrMixer.setPurr(1.0f, volumeGain(0));
+    for (int i = 0; i < 100 && !purrMixer.idle(); ++i) purrMixer.render(buf.data(), 480);
+    CHECK(purrMixer.idle(), "zero purr volume must drain back to idle instead of holding device open");
+
+    // Music player identity matching (Windows exe + Linux MPRIS).
+    CHECK(kuro_music::isTrustedWindowsMusicExe("cloudmusic.exe"), "NetEase Cloud Music exe should match");
+    CHECK(kuro_music::isTrustedWindowsMusicExe("AppleMusic.EXE"), "Apple Music exe should match case-insensitively");
+    CHECK(kuro_music::isTrustedWindowsMusicExe("QQMusic.exe"), "QQ Music exe should match");
+    CHECK(kuro_music::isTrustedWindowsMusicExe("Spotify.exe"), "Spotify exe should match");
+    CHECK(kuro_music::isTrustedWindowsMusicExe("SodaMusic.exe"), "Soda Music exe should match");
+    CHECK(!kuro_music::isTrustedWindowsMusicExe("KuroCat.exe"), "KuroCat itself must never match");
+    CHECK(!kuro_music::isTrustedWindowsMusicExe("chrome.exe"), "generic browser must not match");
+    CHECK(!kuro_music::isTrustedWindowsMusicExe("WeChat.exe"), "chat app must not match");
+    CHECK(!kuro_music::isTrustedWindowsMusicExe(""), "empty exe must not match");
+
+    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.spotify", "", ""), "Spotify MPRIS should match");
+    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.netease-cloud-music.instance1234", "", ""),
+          "NetEase MPRIS with instance suffix should match");
+    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.player", "com.spotify.Client.desktop", ""),
+          "Flatpak DesktopEntry should match");
+    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.chromium.instance99", "chromium", "chrome"),
+          "Browser MPRIS must not match");
+    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.kurocat", "kurocat", "kurocat"),
+          "KuroCat must not match");
+
     // Optional listening samples: "hello world" typed at ~9 keys/s, release 70 ms after press.
     if (argc > 1) {
-        const char* names[] = {"", "linear", "tactile", "clicky"};
+        const char* names[] = {"", "linear", "tactile", "clicky", "mahjong"};
         const char* text = "hello world";
-        for (int p = 1; p <= 3; ++p) {
+        for (int p = 1; p <= 4; ++p) {
             KeySoundBank b;
             b.setProfile(static_cast<Profile>(p));
             KeySoundMixer m;
@@ -174,6 +207,6 @@ int main(int argc, char** argv) {
         std::printf("FAIL: %d key sound check(s) failed\n", failures);
         return 1;
     }
-    std::printf("PASS: key sounds — 3 switch types x press/release x normal/wide render, deterministic, bounded; mixer drains and limits\n");
+    std::printf("PASS: key sounds — 4 switch types (incl. mahjong) x press/release x normal/wide render, deterministic, bounded; mixer & purr drain cleanly\n");
     return 0;
 }

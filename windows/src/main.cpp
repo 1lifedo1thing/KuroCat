@@ -59,6 +59,11 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "../../shared/MusicPlayers.hpp"
+
+#ifndef AUDCLNT_S_NO_SINGLE_PROCESS
+#define AUDCLNT_S_NO_SINGLE_PROCESS static_cast<HRESULT>(0x0889000DL)
+#endif
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -85,7 +90,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.0";
+constexpr const wchar_t* APP_VERSION = L"1.7.1";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -1377,8 +1382,33 @@ void recoverAfterSystemEvent(AppState& app) {
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
 }
 
-/// Detect audible playback on an unmuted render endpoint with an active application session.
-static bool isSystemAudioPlaying() {
+/// Resolve the lowercase-ready UTF-8 executable basename for `pid` (e.g. "cloudmusic.exe").
+/// Returns empty string if the process cannot be queried or has exited.
+static std::string queryProcessExeBasenameUtf8(DWORD pid) {
+    if (pid == 0) return {};
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return {};
+    wchar_t pathBuf[MAX_PATH * 2] = {};
+    DWORD pathLen = static_cast<DWORD>(sizeof(pathBuf) / sizeof(pathBuf[0]));
+    const BOOL ok = QueryFullProcessImageNameW(hProc, 0, pathBuf, &pathLen);
+    CloseHandle(hProc);
+    if (!ok || pathLen == 0) return {};
+    std::wstring full(pathBuf, pathLen);
+    const size_t sep = full.find_last_of(L"\\/");
+    const std::wstring base = (sep == std::wstring::npos) ? full : full.substr(sep + 1);
+    if (base.empty()) return {};
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, base.data(), static_cast<int>(base.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string utf8(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, base.data(), static_cast<int>(base.size()),
+                        utf8.data(), needed, nullptr, nullptr);
+    return utf8;
+}
+
+/// Detect audible playback strictly from a trusted dedicated music player session on an unmuted
+/// render endpoint. Always excludes KuroCat itself, system sounds, and arbitrary audio apps.
+static bool isTrustedMusicAppPlaying() {
     IMMDeviceEnumerator* enumerator = nullptr;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                   __uuidof(IMMDeviceEnumerator), (void**)&enumerator);
@@ -1404,6 +1434,7 @@ static bool isSystemAudioPlaying() {
         return false;
     }
 
+    const DWORD ownPid = GetCurrentProcessId();
     UINT devCount = 0;
     collection->GetCount(&devCount);
     bool found = false;
@@ -1428,15 +1459,6 @@ static bool isSystemAudioPlaying() {
             continue;
         }
 
-        // Browser and offloaded audio may only appear on the endpoint meter.
-        bool endpointAudible = false;
-        IAudioMeterInformation* epMeter = nullptr;
-        if (SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, (void**)&epMeter)) && epMeter) {
-            float peak = 0.0f;
-            endpointAudible = SUCCEEDED(epMeter->GetPeakValue(&peak)) && peak > 0.00015f;
-            epMeter->Release();
-        }
-
         IAudioSessionManager2* mgr = nullptr;
         if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr)) && mgr) {
             IAudioSessionEnumerator* sessionEnum = nullptr;
@@ -1448,32 +1470,40 @@ static bool isSystemAudioPlaying() {
                     if (FAILED(sessionEnum->GetSession(i, &ctrl)) || !ctrl) continue;
                     AudioSessionState st = AudioSessionStateInactive;
                     if (SUCCEEDED(ctrl->GetState(&st)) && st == AudioSessionStateActive) {
-                        bool isSystemSound = false;
+                        bool isTrustedPlayer = false;
                         IAudioSessionControl2* ctrl2 = nullptr;
                         if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2)) && ctrl2) {
-                            if (ctrl2->IsSystemSoundsSession() == S_OK) isSystemSound = true;
+                            const bool isSys = (ctrl2->IsSystemSoundsSession() == S_OK);
+                            DWORD pid = 0;
+                            const HRESULT pidHr = ctrl2->GetProcessId(&pid);
+                            if (!isSys && SUCCEEDED(pidHr) && pidHr != AUDCLNT_S_NO_SINGLE_PROCESS &&
+                                pid != 0 && pid != ownPid) {
+                                const std::string exeName = queryProcessExeBasenameUtf8(pid);
+                                isTrustedPlayer = kuro_music::isTrustedWindowsMusicExe(exeName);
+                            }
                             ctrl2->Release();
                         }
-                        bool sessionMuted = false;
-                        float sessionVolume = 1.0f;
-                        ISimpleAudioVolume* sVol = nullptr;
-                        if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sVol)) && sVol) {
-                            BOOL sm = FALSE;
-                            if (SUCCEEDED(sVol->GetMute(&sm)) && sm) sessionMuted = true;
-                            float sv = 1.0f;
-                            if (SUCCEEDED(sVol->GetMasterVolume(&sv))) sessionVolume = sv;
-                            sVol->Release();
-                        }
-                        if (!isSystemSound && !sessionMuted && sessionVolume > 0.001f) {
-                            float sessionPeak = 0.0f;
-                            bool sessionAudible = false;
-                            IAudioMeterInformation* sMeter = nullptr;
-                            if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&sMeter)) && sMeter) {
-                                sessionAudible = SUCCEEDED(sMeter->GetPeakValue(&sessionPeak)) && sessionPeak > 0.0001f;
-                                sMeter->Release();
+                        if (isTrustedPlayer) {
+                            bool sessionMuted = false;
+                            float sessionVolume = 1.0f;
+                            ISimpleAudioVolume* sVol = nullptr;
+                            if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sVol)) && sVol) {
+                                BOOL sm = FALSE;
+                                if (SUCCEEDED(sVol->GetMute(&sm)) && sm) sessionMuted = true;
+                                float sv = 1.0f;
+                                if (SUCCEEDED(sVol->GetMasterVolume(&sv))) sessionVolume = sv;
+                                sVol->Release();
                             }
-                            // An active session can keep submitting silence indefinitely.
-                            found = sessionAudible || endpointAudible;
+                            if (!sessionMuted && sessionVolume > 0.001f) {
+                                float sessionPeak = 0.0f;
+                                IAudioMeterInformation* sMeter = nullptr;
+                                if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&sMeter)) && sMeter) {
+                                    if (SUCCEEDED(sMeter->GetPeakValue(&sessionPeak)) && sessionPeak > 0.0001f) {
+                                        found = true;
+                                    }
+                                    sMeter->Release();
+                                }
+                            }
                         }
                     }
                     ctrl->Release();
@@ -3226,7 +3256,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 } else if (id == ID_TABLET_COMBO && sel <= 2) {
                     app->settings.tabletMode = sel;
                     app->settings.saveToRegistry();
-                } else if (id == ID_KEY_SOUND_COMBO && sel >= 0 && sel <= 3) {
+                } else if (id == ID_KEY_SOUND_COMBO && sel >= 0 && sel <= 4) {
                     app->settings.keySoundProfile = sel;
                     app->settings.saveToRegistry();
                     app->keySound.configure(app->settings.keySoundProfile, app->settings.keySoundVolume);
@@ -3626,8 +3656,9 @@ void showSettingsWindow(AppState& app) {
         HWND soundCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 220, 140, ID_KEY_SOUND_COMBO);
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"红轴（线性 · 沉稳）", L"Linear (Red Switch)", L"Линейные (красные)"));
-        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"茶轴（段落 · 柔和）", L"Tactile (Brown Switch)", L"Тактильные (коричневые)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"茶轴（段落 · 温润）", L"Tactile (Brown Switch)", L"Тактильные (коричневые)"));
         SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"青轴（清脆 · 咔哒）", L"Clicky (Blue Switch)", L"Кликающие (синие)"));
+        SendMessageW(soundCb, CB_ADDSTRING, 0, (LPARAM)tr(L"麻将音（厚润 · 咯哒）", L"Mahjong (Marbly Thock)", L"Маджонг (гулкий клик)"));
         HWND volCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 370, y, 114, 160, ID_KEY_SOUND_VOLUME_COMBO);
         for (int i = 0; i < kKeySoundVolumeSteps; ++i) {
             const std::wstring item = std::wstring(tr(L"音量 ", L"Volume ", L"Громкость ")) +
@@ -4044,18 +4075,15 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
-        L"• 立体机械键盘与敲击音效：三端键盘升级为带前壁高光的 3D 机械键帽，按下仅顶面下沉；设置 → 互动可选红轴 / 茶轴 / 青轴实时合成音效与音量（默认关闭）。\n\n"
-        L"• 小猫呼噜声（白噪音）：抚摸或打盹睡觉时自动发出温暖呼噜声（也可设为常驻白噪音），生气或眩晕时立刻停止。\n\n"
-        L"• 换肤过渡动画：切换皮肤新增滑入顶头换位动画（外观设置可关闭）。\n\n"
-        L"• 性能与稳定性修复：全新耳机小黑猫图标；Windows 主合成提速、修复重复按键气泡（#75）与直播绿幕普通窗口捕获适配。",
-        L"• Mechanical Keycaps & Switch Sounds: Upgraded the keyboard to 3D keycaps whose tops sink when pressed, with optional synthesized Linear / Tactile / Clicky switch sounds and volume control (off by default).\n\n"
-        L"• Cat Purring White Noise: Gently purrs during petting or sleep (or continuously as ambient white noise), and stops whenever angry or dizzy.\n\n"
-        L"• Skin Swap Transition: Smooth slide-in/head-bump transition when switching skins (toggleable in Settings).\n\n"
-        L"• Performance & Fixes: New headphone-cat app icon, faster Windows compositing, duplicate key-badge fix (#75), and live green-screen window improvements.",
-        L"• Механические кейкапы и звук: объёмные клавиши с проседающей верхушкой и необязательным синтезом звука переключателей (Linear / Tactile / Clicky).\n\n"
-        L"• Мурлыканье кота (белый шум): мягко мурлычет при поглаживании и во сне (или постоянно), умолкает при злости или головокружении.\n\n"
-        L"• Плавная смена скина: анимация при переключении скина.\n\n"
-        L"• Новый значок и исправления: ускорение рендера на Windows, устранение двойных пузырьков клавиш (#75) и улучшение окна захвата."
+        L"• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或系统提示音误触发戴耳机；Windows 改为逐音频会话校验进程与峰值，仅在网易云、Apple Music、QQ 音乐、Spotify、汽水音乐等专用音乐播放器有声音时戴上耳机。\n\n"
+        L"• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少吵闹与沙沙白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
+        L"• 音频与稳定性修复：修复音频设备切换/短暂不可用后永久静音、呼噜音量为 0 仍占声卡、试听释放线程隐患以及异常断流恢复问题。",
+        L"• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and system dings no longer trigger headphones; WASAPI checks per-session process identity and meter peaks so headphones appear only for dedicated music players.\n\n"
+        L"• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
+        L"• Audio Reliability Fixes: Automatically recovers after transient audio device switches, releases the audio device when purr volume is 0, and eliminates preview thread lifetime hazards.",
+        L"• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и системные уведомления больше не включают наушники — WASAPI проверяет процесс и уровень сигнала музыкальных плееров.\n\n"
+        L"• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
+        L"• Надёжность звука: восстановление после переключения аудиоустройств и освобождение устройства при нулевой громкости мурлыканья."
     );
     showUpdateResultWindow(
         app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
@@ -5952,10 +5980,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         while (!app.audioThreadStop.load(std::memory_order_relaxed)) {
             if (app.audioPollingEnabled.load(std::memory_order_relaxed)) {
                 double t = nowSeconds();
-                if (isSystemAudioPlaying()) {
+                if (isTrustedMusicAppPlaying()) {
                     if (sustainedSince == 0.0) sustainedSince = t;
                     lastPlayingSeen = t;
-                    if ((t - sustainedSince) >= 1.2) {
+                    if ((t - sustainedSince) >= 0.8) {
                         app.audioSustainedPlaying.store(true, std::memory_order_relaxed);
                     }
                 } else {
