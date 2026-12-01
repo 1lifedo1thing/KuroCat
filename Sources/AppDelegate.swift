@@ -51,6 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var musicLastPlayingSeen: CFTimeInterval = 0
     private var cachedMusicPlaying: Bool = false
     private let musicCheckQueue = DispatchQueue(label: "com.kurocat.musiccheck", qos: .utility)
+    /// Primary headphones signal: system Now Playing. The music-player list below is checked too
+    /// (see pollMusicStateIfNeeded).
+    private let nowPlaying = NowPlayingMonitor()
     private let musicNotifLock = NSLock()
     /// Passive player playback state observed from DistributedNotificationCenter (zero permissions):
     /// key = canonical lowercase bundle ID (e.g. "com.apple.music", "com.spotify.client").
@@ -193,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wsnc = NSWorkspace.shared.notificationCenter
         workspaceMusicObservers.forEach { wsnc.removeObserver($0) }
         workspaceMusicObservers.removeAll()
+        nowPlaying.stop()
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
         renderTimer?.invalidate()
@@ -584,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pollMusicStateIfNeeded(now: CFTimeInterval) {
         guard CatSettings.shared.autoHeadphonesOnMusic else {
+            nowPlaying.stop()
             if cachedMusicPlaying {
                 cachedMusicPlaying = false
                 musicAudioSustainedSince = 0
@@ -595,13 +600,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if now - lastMusicCheckTime < 0.9 { return }
         lastMusicCheckTime = now
 
+        nowPlaying.start()
         let passiveSnapshot = passiveStateSnapshot()
         musicCheckQueue.async { [weak self] in
             guard let self = self else { return }
-            let musicRunning = Self.isFallbackMusicAppPlaying(passiveStates: passiveSnapshot)
+            // The list is checked too, as on Windows: Now Playing shows one app at a time (a paused
+            // Safari video can hide a playing Spotify) and reads false while the adapter is starting,
+            // restarting or broken.
+            let mediaPlaying = self.nowPlaying.isPlaying
+                || Self.isFallbackMusicAppPlaying(passiveStates: passiveSnapshot)
             DispatchQueue.main.async {
                 let playing: Bool
-                if musicRunning {
+                if mediaPlaying {
                     if self.musicAudioSustainedSince == 0 {
                         self.musicAudioSustainedSince = now
                     }
