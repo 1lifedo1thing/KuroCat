@@ -60,6 +60,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
 #include "../../shared/MusicPlayers.hpp"
+#include "Smtc.hpp"
 
 #ifndef AUDCLNT_S_NO_SINGLE_PROCESS
 #define AUDCLNT_S_NO_SINGLE_PROCESS static_cast<HRESULT>(0x0889000DL)
@@ -1406,9 +1407,13 @@ static std::string queryProcessExeBasenameUtf8(DWORD pid) {
     return utf8;
 }
 
-/// Detect audible playback strictly from a trusted dedicated music player session on an unmuted
-/// render endpoint. Always excludes KuroCat itself, system sounds, and arbitrary audio apps.
-static bool isTrustedMusicAppPlaying() {
+/// Headphones signal: an audio session on an unmuted render endpoint has a non-zero peak AND
+/// either (a) some app reports Playing to the system media controls (SMTC: music players,
+/// browsers), or (b) the session belongs to a listed music player that may not use SMTC
+/// (shared/music-players.json). SMTC is not matched to a specific session: while anything
+/// reports Playing, any audible session counts. Always excludes KuroCat and system sounds.
+static bool isMediaAudiblyPlaying() {
+    const bool smtcPlaying = smtcState() == SmtcState::Playing;
     IMMDeviceEnumerator* enumerator = nullptr;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                   __uuidof(IMMDeviceEnumerator), (void**)&enumerator);
@@ -1470,7 +1475,7 @@ static bool isTrustedMusicAppPlaying() {
                     if (FAILED(sessionEnum->GetSession(i, &ctrl)) || !ctrl) continue;
                     AudioSessionState st = AudioSessionStateInactive;
                     if (SUCCEEDED(ctrl->GetState(&st)) && st == AudioSessionStateActive) {
-                        bool isTrustedPlayer = false;
+                        bool isMusicSession = false;
                         IAudioSessionControl2* ctrl2 = nullptr;
                         if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2)) && ctrl2) {
                             const bool isSys = (ctrl2->IsSystemSoundsSession() == S_OK);
@@ -1478,12 +1483,12 @@ static bool isTrustedMusicAppPlaying() {
                             const HRESULT pidHr = ctrl2->GetProcessId(&pid);
                             if (!isSys && SUCCEEDED(pidHr) && pidHr != AUDCLNT_S_NO_SINGLE_PROCESS &&
                                 pid != 0 && pid != ownPid) {
-                                const std::string exeName = queryProcessExeBasenameUtf8(pid);
-                                isTrustedPlayer = kuro_music::isFallbackMusicExe(exeName);
+                                isMusicSession = smtcPlaying ||
+                                                 kuro_music::isFallbackMusicExe(queryProcessExeBasenameUtf8(pid));
                             }
                             ctrl2->Release();
                         }
-                        if (isTrustedPlayer) {
+                        if (isMusicSession) {
                             bool sessionMuted = false;
                             float sessionVolume = 1.0f;
                             ISimpleAudioVolume* sVol = nullptr;
@@ -5980,7 +5985,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         while (!app.audioThreadStop.load(std::memory_order_relaxed)) {
             if (app.audioPollingEnabled.load(std::memory_order_relaxed)) {
                 double t = nowSeconds();
-                if (isTrustedMusicAppPlaying()) {
+                if (isMediaAudiblyPlaying()) {
                     if (sustainedSince == 0.0) sustainedSince = t;
                     lastPlayingSeen = t;
                     if ((t - sustainedSince) >= 0.8) {
@@ -6005,6 +6010,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 return app.audioThreadStop.load(std::memory_order_relaxed);
             });
         }
+        smtcShutdown();  // COM objects must go before CoUninitialize, not at static destruction
         if (SUCCEEDED(hrCom)) CoUninitialize();
     });
 
