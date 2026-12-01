@@ -243,6 +243,9 @@ public:
         if (now - lastTabletScanTime_ > 2.5) {
             refreshTabletPresence(now);
         }
+        if (now - lastPointerScanTime_ > 2.5) {
+            refreshPointerPresence(now);
+        }
         while (!recentKeyTimes_.empty() && now - recentKeyTimes_.front() > 10.0) {
             recentKeyTimes_.pop_front();
         }
@@ -250,6 +253,11 @@ public:
 
     bool isTabletConnected() const {
         return tabletHardwareFound_;
+    }
+
+    /// Auto mode shows the trackpad while a trackpad exists and no standalone mouse is plugged in.
+    bool isTrackpadConnected() const {
+        return trackpadFound_ && !standaloneMouseFound_;
     }
 
     static bool hasEvdevCapBit(const std::string& capPath, int bit) {
@@ -348,6 +356,61 @@ public:
         tabletHardwareFound_ = found;
     }
 
+    // Scans evdev nodes for the devices behind the trackpad mode.
+    // A pad is a "touchpad" / "trackpad" by name or a finger-driven digitizer (BTN_TOOL_FINGER + position axes).
+    // A mouse node only counts as a standalone mouse when its physical device has neither keys nor a pad
+    // among its event nodes — keyboards routinely expose a mouse collection for media keys, and laptops
+    // hang the trackpoint next to the touchpad.
+    void refreshPointerPresence(double now) {
+        lastPointerScanTime_ = now;
+        struct Node { bool keyboard = false, mouse = false, pad = false; };
+        std::unordered_map<std::string, Node> devices;   // keyed by the physical device behind the event nodes
+        if (DIR* dir = opendir("/sys/class/input")) {
+            struct dirent* ent = nullptr;
+            char linkTarget[4096];
+            while ((ent = readdir(dir)) != nullptr) {
+                if (std::strncmp(ent->d_name, "event", 5) != 0) continue;
+                std::string devBase = std::string("/sys/class/input/") + ent->d_name + "/device";
+                std::string name;
+                {
+                    std::ifstream nf(devBase + "/name");
+                    if (!nf || !std::getline(nf, name)) continue;
+                }
+                for (char& ch : name) ch = (char)std::tolower((unsigned char)ch);
+                const bool isSynthetic = name.find("virtual") != std::string::npos ||
+                                          name.find("tablet mode") != std::string::npos ||
+                                          name.find("switch") != std::string::npos ||
+                                          name.find("buttons") != std::string::npos ||
+                                          name.find("hotkey") != std::string::npos;
+                const std::string keyCaps = devBase + "/capabilities/key";
+                const std::string absCaps = devBase + "/capabilities/abs";
+                const std::string relCaps = devBase + "/capabilities/rel";
+                const bool finger = hasEvdevCapBit(keyCaps, BTN_TOOL_FINGER) &&
+                                    (hasEvdevCapBit(absCaps, ABS_MT_POSITION_X) || hasEvdevCapBit(absCaps, ABS_X));
+                const bool pad = !isSynthetic &&
+                                 (name.find("touchpad") != std::string::npos || name.find("trackpad") != std::string::npos || finger);
+                const bool mouse = !pad && !isSynthetic && name.find("trackpoint") == std::string::npos &&
+                                   hasEvdevCapBit(relCaps, REL_X) && hasEvdevCapBit(relCaps, REL_Y) && hasEvdevCapBit(keyCaps, BTN_LEFT);
+                const bool keyboard = hasEvdevCapBit(keyCaps, KEY_A);
+                if (!pad && !mouse && !keyboard) continue;
+
+                const ssize_t len = readlink(devBase.c_str(), linkTarget, sizeof(linkTarget) - 1);
+                Node& node = devices[len > 0 ? std::string(linkTarget, (size_t)len) : devBase];
+                node.pad = node.pad || pad;
+                node.mouse = node.mouse || mouse;
+                node.keyboard = node.keyboard || keyboard;
+            }
+            closedir(dir);
+        }
+        trackpadFound_ = false;
+        standaloneMouseFound_ = false;
+        for (const auto& entry : devices) {
+            const Node& node = entry.second;
+            if (node.pad) trackpadFound_ = true;
+            else if (node.mouse && !node.keyboard) standaloneMouseFound_ = true;
+        }
+    }
+
     int currentKPM() const {
         return (int)recentKeyTimes_.size() * 6;
     }
@@ -395,6 +458,9 @@ private:
     bool cursorInitialized_ = false;
     bool tabletHardwareFound_ = false;
     double lastTabletScanTime_ = -10.0;
+    bool trackpadFound_ = false;
+    bool standaloneMouseFound_ = false;
+    double lastPointerScanTime_ = -10.0;
 
     std::unordered_set<PhysicalKey> evdevKeys_;
     std::unordered_set<PhysicalKey> xi2Keys_;
