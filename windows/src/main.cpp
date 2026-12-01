@@ -199,6 +199,8 @@ struct RenderedPoseSnapshot {
     int coatTheme = 0;
     int eyeTheme = 0;
     int tabletMode = 0;
+    int trackpadMode = 0;
+    bool trackpadActive = false;
     int obsCaptureMode = 0;
     bool flipHorizontal = false;
     int rotationDeg10 = 0;
@@ -227,6 +229,7 @@ struct RenderedPoseSnapshot {
                skinId == o.skinId && kbSkinId == o.kbSkinId &&
                coatTheme == o.coatTheme && eyeTheme == o.eyeTheme &&
                tabletMode == o.tabletMode && obsCaptureMode == o.obsCaptureMode &&
+               trackpadMode == o.trackpadMode && trackpadActive == o.trackpadActive &&
                flipHorizontal == o.flipHorizontal && rotationDeg10 == o.rotationDeg10 &&
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
@@ -2443,6 +2446,7 @@ enum CtrlId : int {
     ID_CHK_LEVEL_KEYBOARD,
     ID_TYPING_LIMB_COMBO,
     ID_TABLET_COMBO,
+    ID_TRACKPAD_COMBO,
     ID_CHK_TOPMOST,
     ID_CHK_AUTOHIDE_FS,
     ID_CHK_AUTO_HEADPHONES,
@@ -2633,6 +2637,7 @@ void rebuildCombosAndSync(AppState& app) {
         : (app.settings.tailEasterEgg ? 2 : 3);
     SendMessageW(GetDlgItem(hwnd, ID_TYPING_LIMB_COMBO), CB_SETCURSEL, (WPARAM)limbIdx, 0);
     SendMessageW(GetDlgItem(hwnd, ID_TABLET_COMBO), CB_SETCURSEL, (WPARAM)app.settings.tabletMode, 0);
+    SendMessageW(GetDlgItem(hwnd, ID_TRACKPAD_COMBO), CB_SETCURSEL, (WPARAM)app.settings.trackpadMode, 0);
     SendMessageW(GetDlgItem(hwnd, ID_OBS_COMBO), CB_SETCURSEL, (WPARAM)app.settings.obsCaptureMode, 0);
     SendMessageW(GetDlgItem(hwnd, ID_LANG_COMBO), CB_SETCURSEL, (WPARAM)std::clamp(app.settings.language, 0, 2), 0);
 
@@ -3055,6 +3060,9 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 } else if (id == ID_TABLET_COMBO && sel <= 2) {
                     app->settings.tabletMode = sel;
                     app->settings.saveToRegistry();
+                } else if (id == ID_TRACKPAD_COMBO && sel <= 2) {
+                    app->settings.trackpadMode = sel;
+                    app->settings.saveToRegistry();
                 } else if (id == ID_OBS_COMBO && sel <= 2) {
                     app->settings.obsCaptureMode = sel;
                     if (sel == 0) app->settings.obsHideDesktop = false;
@@ -3413,6 +3421,12 @@ void showSettingsWindow(AppState& app) {
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u81EA\u52A8\u68C0\u6D4B", L"Auto-Detect", L"Автоопределение"));
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u6570\u4F4D\u677F", L"Always Show Tablet", L"Всегда показывать планшет"));
         SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u9F20\u6807", L"Always Show Mouse", L"Всегда показывать мышь"));
+        y += dy;
+        addTabCtrl(1, L"STATIC", tr(L"触控板模式", L"Trackpad Mode", L"Режим трекпада"), SS_LEFT, xL, y + 3, 96, 20, 0);
+        HWND trackpadCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 344, 120, ID_TRACKPAD_COMBO);
+        SendMessageW(trackpadCb, CB_ADDSTRING, 0, (LPARAM)tr(L"自动检测（有触控板且没有鼠标时显示）", L"Auto-Detect (Trackpad When No Mouse)", L"Автоопределение (трекпад, если нет мыши)"));
+        SendMessageW(trackpadCb, CB_ADDSTRING, 0, (LPARAM)tr(L"始终显示触控板", L"Always Show Trackpad", L"Всегда показывать трекпад"));
+        SendMessageW(trackpadCb, CB_ADDSTRING, 0, (LPARAM)tr(L"始终显示鼠标", L"Always Show Mouse", L"Всегда показывать мышь"));
         y += dy;
         addTabCtrl(1, L"BUTTON", tr(L"始终保持狩猎姿态", L"Always Stay in Hunting Pose", L"Всегда в охотничьей позе"),
                    BS_AUTOCHECKBOX | WS_TABSTOP, xL, y, 220, 22, ID_CHK_ALWAYS_HUNT);
@@ -4609,6 +4623,8 @@ void tickAndRender(AppState& app) {
     curPose.coatTheme = (int)app.settings.coatTheme;
     curPose.eyeTheme = (int)app.settings.eyeTheme;
     curPose.tabletMode = app.settings.tabletMode;
+    curPose.trackpadMode = app.settings.trackpadMode;
+    curPose.trackpadActive = app.physics.isTrackpadActive;
     curPose.obsCaptureMode = app.settings.obsCaptureMode;
     curPose.flipHorizontal = app.settings.flipHorizontal;
     curPose.rotationDeg10 = (int)std::lround(app.settings.rotationDeg * 10.0f);

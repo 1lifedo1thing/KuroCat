@@ -67,6 +67,7 @@ struct CatSettings {
     bool suppressAutoUpdatePrompt = false;
     std::string lastSeenChangelogVersion;
     int tabletMode = 0; // 0 = auto-detect tablet/stylus, 1 = always tablet, 2 = always mouse
+    int trackpadMode = 0; // 0 = auto-detect trackpad, 1 = always trackpad, 2 = always mouse
     bool flipHorizontal = false;
     float rotationDeg = 0.0f; // -180..180 degrees
     bool whiteOutline = true;
@@ -137,6 +138,7 @@ struct CatSettings {
             }
         }
         tabletMode       = std::clamp((int)readDword(L"TabletMode", 0), 0, 2);
+        trackpadMode     = std::clamp((int)readDword(L"TrackpadMode", 0), 0, 2);
         flipHorizontal   = readDword(L"FlipHorizontal", 0) != 0;
         {
             int rotTenths = (int)readDword(L"RotationTenths", 0);
@@ -234,6 +236,7 @@ struct CatSettings {
             RegSetValueExW(hKey, L"LastSeenChangelogVersion", 0, REG_SZ, (const BYTE*)clW.c_str(), (DWORD)((clW.size() + 1) * sizeof(wchar_t)));
         }
         writeDword(L"TabletMode", (DWORD)tabletMode);
+        writeDword(L"TrackpadMode", (DWORD)trackpadMode);
         writeDword(L"FlipHorizontal", flipHorizontal ? 1 : 0);
         writeDword(L"RotationTenths", (DWORD)(int)std::lround(std::clamp(rotationDeg, -180.0f, 180.0f) * 10.0f));
         writeDword(L"WhiteOutline", whiteOutline ? 1 : 0);
@@ -468,6 +471,39 @@ public:
     Spring1D tabletPenPress{0.0f};
     Spring1D tabletPenTilt{0.0f};
     std::vector<TabletStrokePoint> tabletTrail;
+
+    // The pointer's position on its monitor, 0…1 from that monitor's top-left corner.
+    static Pt pointerFraction(POINT cursor) {
+        RECT monRect = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        HMONITOR hm = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi = {}; mi.cbSize = sizeof(mi);
+        if (hm && GetMonitorInfoW(hm, &mi)) monRect = mi.rcMonitor;
+        float mw = std::max(1.0f, (float)(monRect.right - monRect.left));
+        float mh = std::max(1.0f, (float)(monRect.bottom - monRect.top));
+        return { std::clamp((float)(cursor.x - monRect.left) / mw, 0.0f, 1.0f),
+                 std::clamp((float)(cursor.y - monRect.top) / mh, 0.0f, 1.0f) };
+    }
+
+    // Trackpad (replaces the mouse while a trackpad is in use; the keyboard stays)
+    /// u = 0…1 across the pad, v = 0…1 from its back edge to its front edge; tilted clockwise like the mouse was.
+    static Pt trackpadQuadPoint(float u, float v) {
+        constexpr Pt tl = { 19.0f, 236.0f }, tr = { 96.0f, 241.0f };
+        constexpr Pt bl = { 13.0f, 283.0f }, br = { 92.0f, 289.0f };
+        constexpr Pt center = { 55.0f, 262.25f };
+        constexpr float tilt = 15.0f * 3.14159265f / 180.0f;
+        float topX = tl.x + (tr.x - tl.x) * u, topY = tl.y + (tr.y - tl.y) * u;
+        float botX = bl.x + (br.x - bl.x) * u, botY = bl.y + (br.y - bl.y) * u;
+        float dx = (topX + (botX - topX) * v) - center.x, dy = (topY + (botY - topY) * v) - center.y;
+        return { center.x + dx * std::cos(tilt) - dy * std::sin(tilt), center.y + dx * std::sin(tilt) + dy * std::cos(tilt) };
+    }
+    /// Where a pointer position lands on the glass (both inputs 0…1 across the screen, y from the top).
+    /// The pad is the cat's, seen from across the desk like the keyboard: screen right is the pad's left
+    /// and the top of the screen is its near edge.
+    static Pt trackpadTouch(float screenX, float fromTop) {
+        return trackpadQuadPoint(0.88f - screenX * 0.76f, 0.86f - fromTop * 0.72f);
+    }
+    bool isTrackpadActive = false;
+    Spring2D trackpadNib{{55.0f, 262.0f}}; // touch point the paw follows
 
     bool leftPawOnMouse = false;
     bool leftPawTyping = false;
@@ -1068,16 +1104,9 @@ public:
 
         isTabletActive = (settings.tabletMode == 1) || (settings.tabletMode == 0 && engine.isTabletConnected());
         if (isTabletActive) {
-            RECT monRect = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
-            HMONITOR hm = MonitorFromPoint(engine.lastCursorPos, MONITOR_DEFAULTTONEAREST);
-            MONITORINFO mi = {}; mi.cbSize = sizeof(mi);
-            if (hm && GetMonitorInfoW(hm, &mi)) monRect = mi.rcMonitor;
-            float mw = std::max(1.0f, (float)(monRect.right - monRect.left));
-            float mh = std::max(1.0f, (float)(monRect.bottom - monRect.top));
-            float nx = std::clamp((float)(engine.lastCursorPos.x - monRect.left) / mw, 0.0f, 1.0f);
-            float mappedNx = settings.flipHorizontal ? (1.0f - nx) : nx;
-            float ny = std::clamp((float)(engine.lastCursorPos.y - monRect.top) / mh, 0.0f, 1.0f);
-            tabletNib.setTarget(tabletQuadPoint(0.25f + mappedNx * 0.64f, 0.16f + ny * 0.68f));
+            Pt pointer = pointerFraction(engine.lastCursorPos);
+            float mappedNx = settings.flipHorizontal ? (1.0f - pointer.x) : pointer.x;
+            tabletNib.setTarget(tabletQuadPoint(0.25f + mappedNx * 0.64f, 0.16f + pointer.y * 0.68f));
             tabletNib.step(dt, 240.0f, 20.0f);
             tabletPenPress.target = engine.leftMouseDown ? 0.88f : 0.0f;
             tabletPenPress.step(dt, 360.0f, 22.0f);
@@ -1090,6 +1119,16 @@ public:
         for (int i = (int)tabletTrail.size() - 1; i >= 0; --i) {
             tabletTrail[i].age += dt;
             if (tabletTrail[i].age >= 0.72f) tabletTrail.erase(tabletTrail.begin() + i);
+        }
+
+        // Trackpad mode: the pointer device becomes a trackpad while the keyboard stays (a tablet wins over it)
+        isTrackpadActive = !isTabletActive && ((settings.trackpadMode == 1) || (settings.trackpadMode == 0 && engine.isTrackpadConnected()));
+        if (isTrackpadActive) {
+            // The touch point mirrors where the pointer is on screen, so the paw tracks the user's finger
+            Pt pointer = pointerFraction(engine.lastCursorPos);
+            float mappedNx = settings.flipHorizontal ? (1.0f - pointer.x) : pointer.x;
+            trackpadNib.setTarget(trackpadTouch(mappedNx, pointer.y));
+            trackpadNib.step(dt, 220.0f, 24.0f);
         }
 
         if (douniTyping) {
@@ -1209,6 +1248,9 @@ public:
                             if (tabletTrail.size() > 28) tabletTrail.erase(tabletTrail.begin());
                         }
                     }
+                } else if (isTrackpadActive) {
+                    Pt nib = trackpadNib.point();
+                    leftPaw.setTarget({ nib.x + 2.0f, nib.y - 3.0f });
                 } else {
                     leftPaw.setTarget({ liveMouse.x + 2.0f, liveMouse.y - 3.0f });
                 }
