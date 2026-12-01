@@ -4910,6 +4910,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_INPUT_DEVICE_CHANGE:
             if (app) {
                 app->gamepadInput.changed(wParam,reinterpret_cast<HANDLE>(lParam));
+                if (wParam == GIDC_REMOVAL) app->input.removeKeyboardDevice(reinterpret_cast<HANDLE>(lParam));
                 app->input.invalidateDeviceCache();
                 app->forceRedraw = true;
             }
