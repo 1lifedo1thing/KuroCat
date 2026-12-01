@@ -507,10 +507,7 @@ final class InputEngine {
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
 
-    private func tryStartHID() {
-        guard !isHIDActive else { return }
-        guard inputMonitoringAllowed else { return }
-
+    private func makeHIDManager() -> IOHIDManager {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
         let matches: [[String: Any]] = [
@@ -536,23 +533,32 @@ final class InputEngine {
             let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
             engine.handleHIDValue(value)
         }, context)
+        return manager
+    }
 
+    private func tryStartHID() {
+        guard !isHIDActive else { return }
+        guard inputMonitoringAllowed else { return }
+
+        // A dropped IOHIDManager never frees its kernel connections, so reuse one.
+        let manager = hidManager ?? makeHIDManager()
+        hidManager = manager
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         let openResult = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        if openResult == kIOReturnSuccess {
-            self.hidManager = manager
+        // Fails if any one device is seized (e.g. by Karabiner) even though the rest opened.
+        if openResult != kIOReturnNotPermitted {
             self.isHIDActive = true
         } else {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             self.isHIDActive = false
         }
     }
 
     private func stopHID() {
-        if let manager = hidManager {
+        if isHIDActive, let manager = hidManager {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
             IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            hidManager = nil
         }
         isHIDActive = false
         hidPressedKeys.removeAll()
