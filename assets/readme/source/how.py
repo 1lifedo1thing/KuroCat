@@ -1,4 +1,6 @@
-import sys
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catart
 lang, out = sys.argv[1], sys.argv[2]
 INK="#16161A"; EYE="#CAF240"; CAP="#F4F2EA"; ORG="#F6B027"; MUT="#5A605C"
 SANS="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif"
@@ -21,6 +23,7 @@ W,H=1200,466
 o=[f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="title desc">
   <title id="title">How KuroCat works</title>
   <desc id="desc">{L["desc"]}</desc>
+  <defs>{catart.defs("how")}</defs>
   <rect width="{W}" height="{H}" rx="28" fill="{CAP}"/>
   <g font-family="{SANS}">
 ''']
@@ -52,12 +55,9 @@ for i,(p,inp,ren) in enumerate(rows):
 # output: mini cat head on overlay window
 cx,cy=1080,y0+rh+28
 a(f'''    <g id="overlay">
-      <rect x="1012" y="{cy-74}" width="136" height="148" rx="16" fill="none" stroke="{INK}" stroke-width="2.4" stroke-dasharray="7 6"/>
-      <path d="M1046 {cy+8} L1042 {cy-44} L1068 {cy-22} Q1080 {cy-26} 1092 {cy-22} L1118 {cy-44} L1114 {cy+8} C1122 {cy+30} 1110 {cy+46} 1080 {cy+46} C1050 {cy+46} 1038 {cy+30} 1046 {cy+8} Z" fill="{INK}"/>
-      <ellipse cx="1065" cy="{cy+6}" rx="9" ry="10" fill="{EYE}"/>
-      <ellipse cx="1095" cy="{cy+6}" rx="9" ry="10" fill="{EYE}"/>
-      <ellipse cx="1065" cy="{cy+6}" rx="2.6" ry="7.5" fill="{INK}"/>
-      <ellipse cx="1095" cy="{cy+6}" rx="2.6" ry="7.5" fill="{INK}"/>
+      <g transform="translate({1080-621*0.1121:.1f} {cy-6-631*0.1121:.1f}) scale(0.1121)">
+{catart.icon_art(prefix="how")}
+      </g>
       <text x="1080" y="{cy+106}" text-anchor="middle" font-size="18" font-weight="600" fill="{INK}">{L["out1"]}</text>
       <text x="1080" y="{cy+130}" text-anchor="middle" font-size="18" font-weight="600" fill="{INK}">{L["out2"]}</text>
     </g>
