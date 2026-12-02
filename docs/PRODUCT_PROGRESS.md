@@ -52,6 +52,7 @@
 
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
+| **P2** | 已修复匹配，待播放验证 | **macOS 汽水音乐耳机识别**：补上已安装官方客户端的实际标识 `com.soda.music`，同时覆盖其 `.helper` 子进程。 | macOS 14.2+ | CoreAudio 逐进程检测。 |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
 | **P1** | 🟢 已纳入 v1.7.0（待 Windows 实机复测） | **Windows 单次按键重复键帽（#75）**：按设备和来源隔离持键，关联跨源手势，释放后 Async 防重触发，清理拔除设备。 | Windows | PR [#88](https://github.com/chanke17/KuroCat/pull/88)；macOS C++17 回归、项目检查及构建、MinGW 编译通过；Windows 11 26H2 实机验证待完成 |
 | **P0** | ✅ **已发布（v1.7.0）** | **macOS 使用键盘改键工具（如 Karabiner-Elements）时运行 1–2 小时后卡死**：部分键盘被独占导致 `IOHIDManagerOpen` 报错，`tryStartHID()` 每 1.5 秒新建管理器并泄漏内核 HID 连接。现复用同一个管理器，仅权限被拒视为失败。 | macOS | PR [#87](https://github.com/chanke17/KuroCat/pull/87)；Windows / Linux 无同类问题 |
@@ -87,6 +88,10 @@
 ---
 
 ## 三、历史版本更新与 Bug 修复全量记录
+
+### 未发布
+
+- **macOS 汽水音乐耳机识别**：识别官方客户端 `com.soda.music` 及其音频子进程。
 
 ### `v1.7.1`（2026-12-02）
 
