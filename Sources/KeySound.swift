@@ -142,8 +142,8 @@ enum KeySoundSynth {
             }
         case .mahjong:  // hollow resonant PBT/POM marbly tile clack, near-zero broadband noise
             let cavityShift = 1 + 0.04 * rng.bipolar()
-            let mainHz = max(650, min(950, 780 * cavityShift)) * fScale
-            let warmHz = max(280, min(360, 320 * cavityShift)) * fScale
+            let mainHz = (780 * cavityShift) * fScale
+            let warmHz = (320 * cavityShift) * fScale
             modes.append(KeySoundMode(0.000, mainHz, 0.28 * relAmp, 0.012 * relTau, 0.00015))
             modes.append(KeySoundMode(0.000, warmHz, 0.18 * relAmp, 0.018 * relTau, 0.00015))
             modes.append(KeySoundMode(0.000, 1450 * fScale, 0.055 * relAmp, 0.004 * relTau, 0.00015))
@@ -228,7 +228,6 @@ private struct PurrSynth {
 
     mutating func renderAdd(into out: UnsafeMutablePointer<Float>, frames: Int) -> Bool {
         if !isActive {
-            if previewRemaining > 0 { previewRemaining = max(0, previewRemaining - frames) }
             return false
         }
         let pi = Float.pi
@@ -336,6 +335,8 @@ final class KeySoundEngine {
     private var voices: [Voice] = []
     private var purr = PurrSynth()
 
+    private var retryAudioAt: TimeInterval = 0
+    private var lastVariants = [Int](repeating: -1, count: 4)
     private var engine: AVAudioEngine?
     private var stopWork: DispatchWorkItem?
 
@@ -397,22 +398,26 @@ final class KeySoundEngine {
         lastPurrTarget = target
         os_unfair_lock_lock(lock)
         purr.setState(targetLevel: target, volumeGain: purrGain)
-        let active = purr.isActive || !voices.isEmpty
         os_unfair_lock_unlock(lock)
         let wantPurr = target * purrGain > 1e-5
         if wantPurr {
             stopWork?.cancel()
             stopWork = nil
             startEngineIfNeeded()
-        } else if !active && engine?.isRunning == true && stopWork == nil {
-            scheduleStop()
-        } else if active && !wantPurr && engine?.isRunning == true && stopWork == nil {
-            // Let fade-out finish (~220ms) before the 2.0s idle timer checks again.
+        } else if engine?.isRunning == true && stopWork == nil {
             scheduleStop()
         }
     }
 
     /// Short ~1.8 s warm preview purr used when the user changes purr mode or volume in settings.
+    func silencePurr() {
+        lastPurrTarget = 0
+        os_unfair_lock_lock(lock)
+        purr.setState(targetLevel: 0, volumeGain: purrGain)
+        os_unfair_lock_unlock(lock)
+        if engine?.isRunning == true && stopWork == nil { scheduleStop() }
+    }
+
     func previewPurr() {
         guard purrMode != .off, purrGain > 1e-5 else { return }
         os_unfair_lock_lock(lock)
@@ -445,7 +450,10 @@ final class KeySoundEngine {
         guard profile != .off, !clips.isEmpty, gain > 0 else { return }
         counter = counter &* 1103515245 &+ 12345
         let kind = (down ? 0 : 1) + (wide ? 2 : 0)
-        let clip = clips[kind * Self.variants + Int((counter >> 16) % UInt32(Self.variants))]
+        var variant = Int((counter >> 16) % UInt32(Self.variants))
+        if variant == lastVariants[kind] { variant = (variant + 1) % Self.variants }
+        lastVariants[kind] = variant
+        let clip = clips[kind * Self.variants + variant]
         os_unfair_lock_lock(lock)
         if voices.count >= Self.maxVoices { voices.removeFirst() }  // drop the oldest
         voices.append(Voice(samples: clip, pos: 0, gain: gain))
@@ -457,12 +465,15 @@ final class KeySoundEngine {
 
     private func startEngineIfNeeded() {
         if let running = engine, running.isRunning { return }
+        guard ProcessInfo.processInfo.systemUptime >= retryAudioAt else { return }
         let audio = engine ?? makeEngine()
         engine = audio
         do {
             try audio.start()
+            retryAudioAt = 0
         } catch {
             // No usable output device right now; try again on the next trigger.
+            retryAudioAt = ProcessInfo.processInfo.systemUptime + 1.5
             self.engine = nil
         }
     }
