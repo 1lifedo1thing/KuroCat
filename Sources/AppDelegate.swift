@@ -674,6 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasHoldingGamepad = physics.holdsGamepad
         updateGamepad(physics: physics, dt: dt, supportsGamepad: skin.supportsGamepad)
         let input = InputEngine.shared
+        overlayWindow.catView.syncEdgePeek(proposedOrigin: nil)
         let windowFrame = overlayWindow.frame
         let physicsFrame = overlayWindow.physicsFrameInScreen
         let previousMouseMoveTime = input.lastMouseMoveTime

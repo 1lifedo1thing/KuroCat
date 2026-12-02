@@ -2612,6 +2612,7 @@ enum CtrlId : int {
     ID_CHK_ANGER,
     ID_CHK_PET,
     ID_CHK_ALWAYS_HUNT,
+    ID_CHK_EDGE_PEEK,
     ID_CHK_BADGES,
     ID_GAMEPAD_COMBO,
     ID_CHK_MOUSE_BADGES,
@@ -2804,6 +2805,7 @@ void rebuildCombosAndSync(AppState& app) {
     setChk(ID_CHK_ANGER, app.settings.enableAnger);
     setChk(ID_CHK_PET, app.settings.petInteraction);
     setChk(ID_CHK_ALWAYS_HUNT, app.settings.alwaysHunt);
+    setChk(ID_CHK_EDGE_PEEK, app.settings.edgePeek);
     setChk(ID_CHK_BADGES, app.settings.showKeyBadges);
     SendDlgItemMessageW(hwnd,ID_GAMEPAD_COMBO,CB_SETCURSEL,app.settings.gamepad.mode,0);
     setChk(ID_CHK_MOUSE_BADGES, app.settings.showMouseBadges);
@@ -3356,6 +3358,11 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         app->settings.saveToRegistry();
                         app->forceRedraw = true;
                         break;
+                    case ID_CHK_EDGE_PEEK:
+                        app->settings.edgePeek = isChk(id);
+                        app->settings.saveToRegistry();
+                        app->forceRedraw = true;
+                        break;
                     case ID_CHK_BADGES:
                         app->settings.showKeyBadges = isChk(id);
                         app->settings.saveToRegistry();
@@ -3494,7 +3501,7 @@ void showSettingsWindow(AppState& app) {
     float dpiScale = GetDeviceCaps(screen, LOGPIXELSY) / 96.0f;
     ReleaseDC(nullptr, screen);
 
-    const int W = 520, H = 604;
+    const int W = 520, H = 644;
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     RECT frameRc = { 0, 0, 0, 0 };
     AdjustWindowRectEx(&frameRc, style, FALSE, 0);
@@ -3668,7 +3675,6 @@ void showSettingsWindow(AppState& app) {
         y += dy + 2;
 
         // Cat purring sound (pet/sleep by default, or continuous white noise; stops on anger/dizzy).
-        addTabCtrl(1, L"STATIC", tr(L"呼噜声", L"Cat Purring", L"Мурлыканье"), SS_LEFT, xL, y + 3, 96, 20, 0);
         HWND purrCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 140, y, 220, 140, ID_PURR_MODE_COMBO);
         SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
         SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"摸头与睡觉（默认）", L"Pet & Sleep (Default)", L"Поглаживание и сон"));
@@ -3679,6 +3685,9 @@ void showSettingsWindow(AppState& app) {
                                       std::to_wstring(kKeySoundVolumeLevels[i]) + L"%";
             SendMessageW(purrVolCb, CB_ADDSTRING, 0, (LPARAM)item.c_str());
         }
+        y += dy;
+        addTabCtrl(1, L"BUTTON", tr(L"拖到屏幕边缘时只露头", L"Peek Only the Head at Screen Edges", L"У края экрана видна только голова"),
+                   BS_AUTOCHECKBOX | WS_TABSTOP, xL, y, 440, 22, ID_CHK_EDGE_PEEK);
     }
 
     // --- Tab 2: System ---
@@ -4762,6 +4771,190 @@ bool physicsLooksSane(const CatPhysics& p) {
     return true;
 }
 
+static BOOL CALLBACK edgePeekMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM param) {
+    MONITORINFO info = {};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+    auto* monitors = reinterpret_cast<std::vector<edgepeek::Monitor>*>(param);
+    edgepeek::Monitor item;
+    item.full = {
+        (float)info.rcMonitor.left, (float)info.rcMonitor.top,
+        (float)(info.rcMonitor.right - info.rcMonitor.left),
+        (float)(info.rcMonitor.bottom - info.rcMonitor.top)
+    };
+    item.work = {
+        (float)info.rcWork.left, (float)info.rcWork.top,
+        (float)(info.rcWork.right - info.rcWork.left),
+        (float)(info.rcWork.bottom - info.rcWork.top)
+    };
+    monitors->push_back(item);
+    return TRUE;
+}
+
+static POINT clampEdgePeekOrigin(AppState& app, POINT origin, bool dragging) {
+    auto clear = [&]() {
+        app.physics.edgePeekTarget = 0.0f;
+        app.physics.edgePeekHangTarget = 0.0f;
+        app.physics.edgePeekHold = false;
+        app.physics.edgePeekEdge = 0;
+        app.physics.edgePeekRevealTarget = 0.0f;
+    };
+    if (!app.settings.edgePeek || app.settings.isEditMode || app.isRotating || app.activeResizeCorner >= 0
+        || app.settings.obsCaptureMode != 0 || app.physics.isSkinSwapping()) {
+        clear();
+        return origin;
+    }
+    const SkinSpec& skin = activeSkin(app);
+    // Edge math always uses the settled pose: the scruff lift only belongs to dragging, and a
+    // pose that shifts 22px on release would break the parked position.
+    edgepeek::HeadSample sample = CatRenderer::edgePeekSample(app.physics, skin);
+    sample.scruff = 0.0f;
+    const edgepeek::CanvasPose pose = edgepeek::poseOf(sample);
+    RECT current = catCanvasRect(app.hwnd);
+    float scale = std::max(0.2f, (float)std::max(1L, current.right - current.left) / CatPhysics::CanvasWidth);
+    // While parked, measure from the parked origin rather than the on-screen one, so a window that
+    // the OS nudged can be told apart from our own parked position.
+    POINT base = origin;
+    if (!dragging && app.physics.edgePeekEdge != 0) {
+        const bool movedOutside = std::abs(origin.x - app.physics.edgePeekLastX) > 3
+                               || std::abs(origin.y - app.physics.edgePeekLastY) > 3;
+        if (!movedOutside) {
+            base.x = app.physics.edgePeekBaseX;
+            base.y = app.physics.edgePeekBaseY;
+        }
+    }
+    float headX = 0.0f, headY = 0.0f;
+    edgepeek::canvasToScreen(pose.anchorX, pose.anchorY, app.settings.flipHorizontal, app.settings.rotationDeg,
+                              (float)base.x, (float)base.y, scale, true, headX, headY);
+    std::vector<edgepeek::Monitor> monitors;
+    EnumDisplayMonitors(nullptr, nullptr, edgePeekMonitorProc, reinterpret_cast<LPARAM>(&monitors));
+    int index = edgepeek::pickMonitor(headX, headY, monitors.data(), (int)monitors.size());
+    if (index < 0) {
+        clear();
+        return origin;
+    }
+    std::vector<edgepeek::ScreenRect> others;
+    for (int i = 0; i < (int)monitors.size(); ++i) {
+        if (i != index) others.push_back(monitors[(size_t)i].full);
+    }
+    edgepeek::PeekQuery query;
+    query.headX = headX;
+    query.headY = headY;
+    // The hang rotation always turns the cat's chin toward the screen edge, so the chin distance
+    // is what meets the edge on every side; the head's width only matters along the edge. Using
+    // clipRx for the horizontal test made the sides latch ~10px early and park off-centre.
+    const bool sideHang = app.physics.edgePeekEdge == edgepeek::kEdgeLeft ||
+                          app.physics.edgePeekEdge == edgepeek::kEdgeRight;
+    query.radiusX = (sideHang ? pose.clipBottom : pose.clipRx) * scale;
+    query.radiusY = (sideHang ? pose.clipRx : pose.clipBottom) * scale;
+    query.work = monitors[(size_t)index].work;
+    query.full = monitors[(size_t)index].full;
+    query.others = others.empty() ? nullptr : others.data();
+    query.otherCount = (int)others.size();
+    query.latchedEdge = app.physics.edgePeekEdge;
+    const edgepeek::PeekResult result = edgepeek::resolve(query);
+
+    // A parked cat props itself up when the cursor comes close. It is a pure content lift in the
+    // renderer: the window and the boundary stay put, so leaning out can never unlock the peek.
+    float reveal = 0.0f;
+    if (result.edge != 0 && !dragging) {
+        const POINT cursor = app.input.lastCursorPos;
+        const float dist = std::hypot((float)cursor.x - result.headX, (float)cursor.y - result.headY);
+        const float nearPx = edgepeek::kRevealNear * scale;
+        const float farPx = edgepeek::kRevealFar * scale;
+        const float raw = farPx > nearPx ? 1.0f - (dist - nearPx) / (farPx - nearPx) : 0.0f;
+        reveal = std::clamp(raw, 0.0f, 1.0f);
+    }
+    app.physics.edgePeekRevealTarget = reveal;
+    app.physics.edgePeekTarget = result.peekTarget;
+    app.physics.edgePeekHangTarget = result.hangDeg;
+    app.physics.edgePeekEdge = result.edge;
+    // The boundary is the real screen edge and the window does not move for the reveal (the drawn
+    // cat props itself up instead), so the cut line stays exactly on the edge.
+    app.physics.edgePeekBoundary = result.boundaryOffset / scale;
+    app.physics.edgePeekHold = !dragging && result.edge != 0;
+
+    app.physics.edgePeekBaseX = base.x + (int)std::lround(result.headX - headX);
+    app.physics.edgePeekBaseY = base.y + (int)std::lround(result.headY - headY);
+    POINT moved = base;
+    moved.x = app.physics.edgePeekBaseX;
+    moved.y = app.physics.edgePeekBaseY;
+    app.physics.edgePeekLastX = moved.x;
+    app.physics.edgePeekLastY = moved.y;
+    if (moved.x != origin.x || moved.y != origin.y) app.forceRedraw = true;
+    return moved;
+}
+
+// GDI+ clips leak for some gradient fills (the keyboard marquee's radial lamp is one), and an
+// unbalanced inner clip would silently re-open the body. Masking the finished DIB instead makes
+// the head-only result exact no matter what the renderer draws.
+static void applyEdgePeekMask(AppState& app, int w, int h) {
+    const float peek = std::clamp(app.physics.edgePeek.value, 0.0f, 1.0f);
+    if (peek <= 0.01f || !app.dibBits || w <= 0 || h <= 0) return;
+    if (app.settings.obsCaptureMode != 0) return;
+    edgepeek::HeadSample sample = CatRenderer::edgePeekSample(app.physics, activeSkin(app));
+    sample.scruff = 0.0f;
+    const edgepeek::CanvasPose pose = edgepeek::poseOf(sample);
+    const float reveal = std::clamp(app.physics.edgePeekReveal.value, 0.0f, 1.0f);
+    const edgepeek::PeekMask mask = edgepeek::peekMask(
+        pose, app.physics.edgePeekEdge, app.physics.edgePeekBoundary,
+        edgepeek::maskEllipseMix(peek, reveal),
+        app.physics.edgePeekPaws.value * (1.0f - reveal),
+        app.physics.edgePeekHang.value);
+    if (!mask.active) return;
+    const float sx = (float)w / CatPhysics::CanvasWidth;
+    const float sy = (float)h / CatPhysics::CanvasHeight;
+    const float featherPx = 1.4f / sx;
+    auto soft = [](float edge0, float edge1, float v) {
+        float t = (v - edge0) / (edge1 - edge0);
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    auto* base = static_cast<uint8_t*>(app.dibBits);
+    const size_t stride = (size_t)w * 4;
+    for (int y = 0; y < h; ++y) {
+        uint8_t* row = base + (size_t)y * stride;
+        const float py = ((float)y + 0.5f) / sy;
+        for (int x = 0; x < w; ++x) {
+            const float px = ((float)x + 0.5f) / sx;
+            // Inside of the screen edge, whichever way that edge faces.
+            const float lineCover = mask.useLine
+                ? soft(-featherPx, featherPx, (px - mask.lineX) * mask.nx + (py - mask.lineY) * mask.ny)
+                : 1.0f;
+            float cover = 0.0f;
+            if (mask.useEllipse) {
+                float u = 0.0f, v = 0.0f;
+                edgepeek::maskLocal(mask, px, py, u, v);
+                const float nu = u / mask.rx;
+                const float nv = (v - mask.offY) / mask.ry;
+                const float dNorm = std::sqrt(nu * nu + nv * nv);
+                cover = std::min(lineCover,
+                                 1.0f - soft(1.0f - featherPx / mask.ry, 1.0f + featherPx / mask.ry, dNorm));
+            } else {
+                cover = lineCover;
+            }
+            // but still clipped by the edge, which is what makes them look hooked over it.
+            if (mask.pawAlpha > 0.01f) {
+                for (int i = 0; i < 2; ++i) {
+                    const float d = std::hypot(px - mask.pawX[i], py - mask.pawY[i]);
+                    const float pawCover = (1.0f - soft(mask.pawR - featherPx, mask.pawR + featherPx, d)) * mask.pawAlpha;
+                    cover = std::max(cover, pawCover * (mask.useLine ? lineCover : 1.0f));
+                }
+            }
+            if (cover >= 0.999f) continue;
+            uint8_t* p = row + (size_t)x * 4;
+            if (cover <= 0.001f) {
+                p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 0;
+                continue;
+            }
+            p[0] = (uint8_t)(p[0] * cover);
+            p[1] = (uint8_t)(p[1] * cover);
+            p[2] = (uint8_t)(p[2] * cover);
+            p[3] = (uint8_t)(p[3] * cover);
+        }
+    }
+}
+
 void tickAndRender(AppState& app) {
     if (!app.isVisible || app.hiddenByFullscreen || !app.hwnd || IsIconic(app.hwnd)) return;
 
@@ -4794,6 +4987,16 @@ void tickAndRender(AppState& app) {
     const SkinSpec& curSkin = activeSkin(app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
     updateGamepad(app,now,dt,curSkin.supportsGamepad());
+    if (!app.isDragging) {
+        POINT cur = { wr.left, wr.top };
+        POINT next = clampEdgePeekOrigin(app, cur, false);
+        if (next.x != cur.x || next.y != cur.y) {
+            setCatClientBounds(app, next.x, next.y, 0, 0, nullptr, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            wr = catCanvasRect(app.hwnd);
+            w = std::max(1, (int)(wr.right - wr.left));
+            h = std::max(1, (int)(wr.bottom - wr.top));
+        }
+    }
     app.physics.step(dt, wr, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
@@ -4945,6 +5148,7 @@ void tickAndRender(AppState& app) {
     CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
 
     g.Flush(Gdiplus::FlushIntentionSync);
+    applyEdgePeekMask(app, w, h);
     if (app.settings.obsCaptureMode == 2) {
         InvalidateRect(app.hwnd, nullptr, FALSE);
         UpdateWindow(app.hwnd);
@@ -5284,6 +5488,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wr = catCanvasRect(hwnd);
                 int nx = app->dragStartWinOrigin.x + (cur.x - app->dragStartCursor.x);
                 int ny = app->dragStartWinOrigin.y + (cur.y - app->dragStartCursor.y);
+                POINT clamped = clampEdgePeekOrigin(*app, POINT{ nx, ny }, true);
+                nx = clamped.x;
+                ny = clamped.y;
                 float stepDx = (float)(nx - wr.left);
                 float stepDy = (float)(ny - wr.top);
                 float rad = -app->settings.rotationDeg * (3.14159265f / 180.0f);
