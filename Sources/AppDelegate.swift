@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Wire dual-layer InputEngine -> CatPhysics
         let engine = InputEngine.shared
+        engine.suppressStats = { [weak self] in self?.overlayWindow.catView.physics.passwordFieldFocused ?? false }
         engine.onKeyDown = { [weak self] key, nativeCode in
             DispatchQueue.main.async {
                 guard let self else { return }

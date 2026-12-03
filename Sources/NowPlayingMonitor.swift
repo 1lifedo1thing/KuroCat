@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// System "Now Playing" state (what the play/pause key controls), read through the bundled
 /// `third_party/mediaremote-adapter` (`/usr/bin/perl` loads its framework; works on 15.4+, no prompt).
@@ -23,6 +24,7 @@ final class NowPlayingMonitor {
     // Shared with the caller's thread: guarded by `lock`.
     private let lock = NSLock()
     private var wanted = false
+    private var testProcess: Process?
     private var stream: Process?
     private var playing = false
 
@@ -54,10 +56,21 @@ final class NowPlayingMonitor {
         lock.lock()
         wanted = false
         let proc = stream
+        let test = testProcess
+        testProcess = nil
         stream = nil
         playing = false
         lock.unlock()
-        proc?.terminate()
+        if let proc { Self.terminate(proc) }
+        if let test { Self.terminate(test) }
+    }
+
+    private static func terminate(_ proc: Process) {
+        guard proc.isRunning else { return }
+        proc.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
+        }
     }
 
     // MARK: - Private (all on `queue` unless noted)
@@ -105,9 +118,13 @@ final class NowPlayingMonitor {
         proc.standardOutput = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
         proc.terminationHandler = { _ in done.signal() }
-        do { try proc.run() } catch { return false }
+        lock.lock()
+        guard wanted else { lock.unlock(); return false }
+        do { try proc.run(); testProcess = proc } catch { lock.unlock(); return false }
+        lock.unlock()
+        defer { withLock { if testProcess === proc { testProcess = nil } } }
         if done.wait(timeout: .now() + 8) == .timedOut {
-            proc.terminate()
+            Self.terminate(proc)
             return false
         }
         return proc.terminationStatus == 0

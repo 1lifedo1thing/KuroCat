@@ -11,6 +11,17 @@ struct Test {
     }
 };
 int main() {
+    { // Physical E remapped to F: raw and hook must share the mapped gesture.
+      const std::vector<uint32_t> mapping{(0x12u << 16) | 0x21u};
+      assert(wininput::remapScan(0x12, mapping) == 0x21);
+      assert(wininput::remapScan(0x20, mapping) == 0x20);
+      Model m; m.event(2, true, 1, true, wininput::remapScan(0x12, mapping), 70, 100, 1);
+      m.event(2, false, 0, true, 0x21, 70, 100, 1.01);
+      assert(m.active(2) && !m.active(1));
+      m.event(2, true, 1, false, 0x21, 70, 110, 1.02);
+      m.event(2, false, 0, false, 0x21, 70, 110, 1.03);
+      assert(!m.active(2));
+    }
     { Test t;
       t.e(false,true,100,1); t.e(false,false,110,1.01);
       t.e(true,true,100,1.1); t.e(true,false,110,1.11);

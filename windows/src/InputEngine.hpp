@@ -42,6 +42,7 @@ public:
     float rawDeltaAccumX = 0.0f;
     float rawDeltaAccumY = 0.0f;
 
+    std::function<bool()> suppressStats;
     int totalKeystrokesToday = 0;
     bool isRawInputRegistered = false;
     static constexpr UINT WM_HOOK_KEY_EVENT = WM_APP + 61;
@@ -369,13 +370,25 @@ public:
             const RAWKEYBOARD& kb = raw->data.keyboard;
             // Ignore synthetic overrun / pause prefix
             if (!wininput::validPacket(kb.MakeCode, kb.VKey)) return;
-            PhysicalKey key = mapRawInputKey(kb.MakeCode, kb.Flags, kb.VKey);
+            static const std::vector<uint32_t> scanMap = [] {
+                std::vector<uint32_t> entries;
+                DWORD bytes = 0, type = 0;
+                const wchar_t* path = L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layout";
+                if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Scancode Map", RRF_RT_REG_BINARY, &type, nullptr, &bytes) != ERROR_SUCCESS || bytes < 12 || bytes > 65536) return entries;
+                std::vector<uint32_t> data((bytes + 3) / 4);
+                if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Scancode Map", RRF_RT_REG_BINARY, &type, data.data(), &bytes) != ERROR_SUCCESS) return entries;
+                for (size_t i = 3; i < bytes / 4 && i < 3u + data[2]; ++i) { if (!data[i]) break; entries.push_back(data[i]); }
+                return entries;
+            }();
+            UINT mappedScan = wininput::remapScan(wininput::normalizeScan(kb.MakeCode, (kb.Flags & RI_KEY_E0) != 0, (kb.Flags & RI_KEY_E1) != 0), scanMap);
+            if (!mappedScan) return;
+            PhysicalKey key = mapRawInputKey(mappedScan & 0xff, (USHORT)((kb.Flags & ~(RI_KEY_E0 | RI_KEY_E1)) | ((mappedScan & 0xff00) == 0xe000 ? RI_KEY_E0 : (mappedScan & 0xff00) == 0xe100 ? RI_KEY_E1 : 0)), kb.VKey);
             if (key == PhysicalKey::None) return;
 
             bool isBreak = (kb.Flags & RI_KEY_BREAK) != 0;
             lastRawKbTime_ = nowSeconds();
             if (isTypingKey(key)) lastRawTypingTime_ = lastRawKbTime_;
-            UINT scan = wininput::normalizeScan(kb.MakeCode, (kb.Flags & RI_KEY_E0) != 0, (kb.Flags & RI_KEY_E1) != 0);
+            UINT scan = mappedScan;
             keyboard_.event(key, true, reinterpret_cast<uintptr_t>(raw->header.hDevice), !isBreak,
                             scan, static_cast<UINT>(physicalKeyToVk(key)), static_cast<DWORD>(GetMessageTime()), lastRawKbTime_);
             recomputeUnifiedKeys(key, scan);
@@ -640,8 +653,10 @@ private:
             pressedOrder.push_back(key);
             double now = nowSeconds();
             lastKeyActivityTime = now;
-            recentKeyTimes_.push_back(now);
-            totalKeystrokesToday++;
+            if (!suppressStats || !suppressStats()) {
+                recentKeyTimes_.push_back(now);
+                totalKeystrokesToday++;
+            }
             if (onKeyDown) onKeyDown(key, scanCode);
         } else if (!isNowActive && wasActive) {
             activeKeys.erase(key);

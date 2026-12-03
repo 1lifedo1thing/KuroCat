@@ -1,6 +1,6 @@
 # Headphones detection (`autoHeadphonesOnMusic`)
 
-The cat wears headphones while media is **playing**: music apps and browsers count. Idle DAWs, calls, games and KuroCat's own key/purr sounds don't.
+The cat wears headphones while media is **playing**: music apps and browsers count. Idle DAWs and KuroCat alone do not trigger it. On Windows, global SMTC Playing can combine with audible calls or games while a muted media tab remains Playing.
 
 Full research, with sources and the alternatives considered: [PR #95 comment](https://github.com/chanke17/KuroCat/pull/95#issuecomment-7329272310).
 

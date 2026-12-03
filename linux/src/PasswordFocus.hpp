@@ -35,6 +35,9 @@ public:
     }
 
     ~PasswordFocus() {
+        *alive_ = false;
+        g_cancellable_cancel(cancel_);
+        g_object_unref(cancel_);
         if (!bus_) return;
         g_dbus_connection_signal_unsubscribe(bus_, focusSub_);
         g_dbus_connection_signal_unsubscribe(bus_, windowSub_);
@@ -50,7 +53,10 @@ private:
     struct RoleRequest {
         PasswordFocus* monitor;
         unsigned generation;
+        std::shared_ptr<bool> alive;
     };
+    GCancellable* cancel_ = g_cancellable_new();
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     GDBusConnection* bus_ = nullptr;
     guint focusSub_ = 0, windowSub_ = 0, ownerSub_ = 0;
     std::string sender_;
@@ -62,6 +68,9 @@ private:
     void registerEvent(const char* event) {
         GVariant* reply = g_dbus_connection_call_sync(bus_, "org.a11y.atspi.Registry", "/org/a11y/atspi/registry",
             "org.a11y.atspi.Registry", "RegisterEvent", g_variant_new("(s@ass)", event, g_variant_new_strv(nullptr, 0), ""),
+            G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 350, nullptr, nullptr);
+        if (!reply) reply = g_dbus_connection_call_sync(bus_, "org.a11y.atspi.Registry", "/org/a11y/atspi/registry",
+            "org.a11y.atspi.Registry", "RegisterEvent", g_variant_new("(s)", event),
             G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 350, nullptr, nullptr);
         if (reply) g_variant_unref(reply);
     }
@@ -102,8 +111,8 @@ private:
         self.pending_ = true;
         const unsigned generation = ++self.generation_;
         g_dbus_connection_call(bus, sender, path, "org.a11y.atspi.Accessible", "GetRole", nullptr,
-            G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 300, nullptr, onRole,
-            new RoleRequest{&self, generation});
+            G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 300, self.cancel_, onRole,
+            new RoleRequest{&self, generation, self.alive_});
     }
 
     static void onRole(GObject* connection, GAsyncResult* result, gpointer data) {
@@ -114,6 +123,7 @@ private:
             g_variant_get(reply, "(u)", &role);
             g_variant_unref(reply);
         }
+        if (!*request->alive) return;
         auto& self = *request->monitor;
         if (request->generation != self.generation_) return;
         constexpr guint32 passwordTextRole = 40; // ATSPI_ROLE_PASSWORD_TEXT

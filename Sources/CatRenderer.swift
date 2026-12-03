@@ -224,7 +224,7 @@ enum CatRenderer {
         let skin = CatSettings.shared.activeSkin
         // Match hit testing to the mask the renderer actually applied, so whatever is left visible
         // on screen — the eye band while parked, the propped-up chest while revealed — is grabbable.
-        if physics.edgePeek.value > 0.30 {
+        if physics.edgePeek.value > 0.01 {
             var sample = edgePeekSample(physics: physics, skin: skin)
             sample.scruff = 0
             let pose = EdgePeek.poseOf(sample)

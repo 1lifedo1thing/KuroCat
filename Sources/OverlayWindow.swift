@@ -687,7 +687,9 @@ final class CatCanvasView: NSView {
         }
         let scale = max(0.2, win.frame.width / CatPhysics.canvasSize.width)
         let canvasTop = origin.y + win.frame.height - CatCanvasView.contentTopInset * scale
-        let pose = EdgePeek.poseOf(CatRenderer.edgePeekSample(physics: physics, skin: settings.activeSkin))
+        var sample = CatRenderer.edgePeekSample(physics: physics, skin: settings.activeSkin)
+        sample.scruff = 0
+        let pose = EdgePeek.poseOf(sample)
         let head = EdgePeek.canvasToScreen(
             anchorX: pose.anchorX, anchorY: pose.anchorY,
             flip: settings.flipHorizontal, rotationDeg: settings.rotationDeg,
@@ -727,7 +729,7 @@ final class CatCanvasView: NSView {
         var reveal: CGFloat = 0
         if result.edge != 0, !isDragging {
             let cursor = InputEngine.shared.lastMouseLocation
-            let dist = hypot(cursor.x - result.headX, cursor.y - result.headY)
+            let dist = hypot(cursor.x - result.headX, -cursor.y - result.headY)
             let nearPx = EdgePeek.revealNear * scale
             let farPx = EdgePeek.revealFar * scale
             reveal = farPx > nearPx ? min(1, max(0, 1 - (dist - nearPx) / (farPx - nearPx))) : 0

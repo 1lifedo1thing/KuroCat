@@ -3227,10 +3227,15 @@ inline LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             delete s;
             SetWindowLongPtrW(h, GWLP_USERDATA, 0);
             return 0;
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps = {};
             HDC dc = BeginPaint(h, &ps);
             paint(h, dc);
+            if (GetFocus() == h) { RECT focus{}; GetClientRect(h, &focus); InflateRect(&focus, -1, -1); DrawFocusRect(dc, &focus); }
             EndPaint(h, &ps);
             return 0;
         }
@@ -3402,7 +3407,7 @@ static LRESULT CALLBACK comboListWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             MapWindowPoints(h, nullptr, (POINT*)&client, 2);
             OffsetRect(&frame, -origin.x, -origin.y);
             OffsetRect(&client, -origin.x, -origin.y);
-            ExcludeClipRect(dc, client.left, client.top, client.right, client.bottom);
+            ExcludeClipRect(dc, frame.left + 1, frame.top + 1, frame.right - 1, frame.bottom - 1);
             const bool dk = kuro_ui::isDark();
             HBRUSH fill = CreateSolidBrush(kuro_ui::cardBg(dk).ToCOLORREF());
             HBRUSH line = CreateSolidBrush(kuro_ui::border(dk).ToCOLORREF());
@@ -3546,7 +3551,7 @@ static void fitDropDownList(HWND combo) {
     const int rows = (int)SendMessageW(combo, CB_GETCOUNT, 0, 0);
     const int rowH = std::max(1, (int)SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0));
     const int field = (int)SendMessageW(combo, CB_GETITEMHEIGHT, (WPARAM)-1, 0);
-    const int maxRows = std::max(1, (int)std::lround(8.0f * kuro_ui::scale()));
+    const int maxRows = 8;
     const int shown = std::clamp(rows, 1, maxRows);
     const int height = field + shown * rowH + 2 + (rowH - 1);   // the last term: slack below one more row
     RECT wr = {};
@@ -6132,9 +6137,10 @@ static void applyEdgePeekMask(AppState& app, int w, int h) {
     const size_t stride = (size_t)w * 4;
     for (int y = 0; y < h; ++y) {
         uint8_t* row = base + (size_t)y * stride;
-        const float py = ((float)y + 0.5f) / sy;
+        const float canvasY = ((float)y + 0.5f) / sy;
         for (int x = 0; x < w; ++x) {
-            const float px = ((float)x + 0.5f) / sx;
+            const Pt local = CatRenderer::canvasPointToCatSpace({((float)x + 0.5f) / sx, canvasY}, app.settings.flipHorizontal, app.settings.rotationDeg);
+            const float px = local.x, py = local.y;
             // Inside of the screen edge, whichever way that edge faces.
             const float lineCover = mask.useLine
                 ? soft(-featherPx, featherPx, (px - mask.lineX) * mask.nx + (py - mask.lineY) * mask.ny)
@@ -6245,6 +6251,10 @@ void tickAndRender(AppState& app) {
     }
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
+    if (app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop) {
+        app.hasLastHover = false;
+        app.physics.updateTailHover(nullptr);
+    }
     // Smart Click-Through + Petting Detection
     if (!(app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop) &&
         !app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
@@ -7288,7 +7298,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
+    app.input.suppressStats = [&] { return app.passwordFocus.isPassword(); };
     app.input.onKeyDown = [&](PhysicalKey k, UINT scanCode) {
+        if (app.passwordFocus.isPassword()) return;
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;

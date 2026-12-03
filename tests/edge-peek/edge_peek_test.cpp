@@ -239,7 +239,7 @@ int main() {
         };
         for (const EdgeCase& c : cases) {
             const PeekMask m = peekMask(p, c.edge, c.offset, 1.f, 1.f, c.rotation);
-            CHECK(m.active, c.name);
+            CHECK(m.active, "%s", c.name);
             float x = 0.f, y = 0.f;
             auto shows = [&](float u, float v) {
                 edgePoint(m, u, v, x, y);
@@ -247,18 +247,18 @@ int main() {
             };
             char label[96];
             snprintf(label, sizeof(label), "%s: eyes show", c.name);
-            CHECK(shows(0.f, -2.f), label);
+            CHECK(shows(0.f, -2.f), "%s", label);
             snprintf(label, sizeof(label), "%s: ears stay hidden", c.name);
-            CHECK(!shows(0.f, -(p.clipTop - 6.f)), label);
+            CHECK(!shows(0.f, -(p.clipTop - 6.f)), "%s", label);
             snprintf(label, sizeof(label), "%s: chin stays hidden", c.name);
-            CHECK(!shows(0.f, 20.f), label);
+            CHECK(!shows(0.f, 20.f), "%s", label);
             snprintf(label, sizeof(label), "%s: body 40px past the ledge stays hidden", c.name);
-            CHECK(!shows(0.f, kLedgeReach + 40.f), label);
+            CHECK(!shows(0.f, kLedgeReach + 40.f), "%s", label);
             for (int i = 0; i < 2; ++i) {
                 snprintf(label, sizeof(label), "%s: paw %d shows on the visible side", c.name, i);
-                CHECK(maskContains(m, m.pawX[i], m.pawY[i]), label);
+                CHECK(maskContains(m, m.pawX[i], m.pawY[i]), "%s", label);
                 snprintf(label, sizeof(label), "%s: boundary trims paw %d", c.name, i);
-                CHECK(!maskContains(m, m.pawX[i] - m.nx * m.pawR * 1.5f, m.pawY[i] - m.ny * m.pawR * 1.5f), label);
+                CHECK(!maskContains(m, m.pawX[i] - m.nx * m.pawR * 1.5f, m.pawY[i] - m.ny * m.pawR * 1.5f), "%s", label);
             }
         }
     }

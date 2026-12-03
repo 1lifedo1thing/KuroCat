@@ -61,7 +61,7 @@ public:
         }
         auto it = cache_.find(h);
         if (it != cache_.end()) return it->second;
-        if (cache_.size() >= 32) clear();
+        if (cache_.size() >= 256) clear();
         cairo_pattern_t* pat = cairo_pattern_create_linear(x0, y0, x1, y1);
         for (const auto& s : stops) {
             cairo_pattern_add_color_stop_rgba(pat, s.offset, s.r, s.g, s.b, s.a);
@@ -92,7 +92,7 @@ public:
         }
         auto it = cache_.find(h);
         if (it != cache_.end()) return it->second;
-        if (cache_.size() >= 32) clear();
+        if (cache_.size() >= 256) clear();
         cairo_pattern_t* pat = cairo_pattern_create_radial(cx0, cy0, r0, cx1, cy1, r1);
         for (const auto& s : stops) {
             cairo_pattern_add_color_stop_rgba(pat, s.offset, s.r, s.g, s.b, s.a);
@@ -262,7 +262,7 @@ public:
     static CatHitZone hitTest(Pt p, const CatPhysics& physics, const SkinSpec& skin) {
         // Match hit testing to the mask the renderer actually applied, so whatever is left visible
         // on screen — the eye band while parked, the propped-up chest while revealed — is grabbable.
-        if (physics.edgePeek.value > 0.30f) {
+        if (physics.edgePeek.value > 0.01f) {
             edgepeek::HeadSample sample = edgePeekSample(physics, skin);
             sample.scruff = 0.0f;
             const edgepeek::CanvasPose pose = edgepeek::poseOf(sample);

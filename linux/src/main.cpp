@@ -432,7 +432,19 @@ static void updateInputShape(LinuxApp& app) {
     // while the cat head/body & mini keyboard remain interactive for petting, dragging & right-click!
     float s = app.settings.scale;
     cairo_region_t* reg = cairo_region_create();
-    if (std::fabs(app.settings.rotationDeg) > 1.0f) {
+    if (app.physics.edgePeek.value > 0.01f) {
+        const int width = std::max(1, (int)std::ceil(CatPhysics::CanvasWidth * s));
+        const int height = std::max(1, (int)std::ceil(CatPhysics::CanvasHeight * s));
+        for (int y = 0; y < height; ++y) {
+            int start = -1;
+            for (int x = 0; x <= width; ++x) {
+                Pt p = CatRenderer::canvasPointToCatSpace({(x + 0.5f) / s, (y + 0.5f) / s}, app.settings.flipHorizontal, app.settings.rotationDeg);
+                bool hit = x < width && CatRenderer::hitTest(p, app.physics, activeSkin(app)) != CatHitZone::None;
+                if (hit && start < 0) start = x;
+                if (!hit && start >= 0) { cairo_rectangle_int_t r{start, y, x - start, 1}; cairo_region_union_rectangle(reg, &r); start = -1; }
+            }
+        }
+    } else     if (std::fabs(app.settings.rotationDeg) > 1.0f) {
         cairo_rectangle_int_t rotBox = { (int)(28 * s), (int)(24 * s), (int)(304 * s), (int)(272 * s) };
         cairo_region_union_rectangle(reg, &rotBox);
     } else if (activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle) {
@@ -512,8 +524,11 @@ static bool isOtherWindowFullscreen(LinuxApp& app) {
     int actualFmt = 0;
     unsigned long nitems = 0, bytesAfter = 0;
     unsigned char* prop = nullptr;
-    if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), netActive, 0, 1, False, XA_WINDOW,
-                           &actualType, &actualFmt, &nitems, &bytesAfter, &prop) != Success || !prop || nitems == 0) {
+    gdk_x11_display_error_trap_push(gdkDpy);
+    int activeStatus = XGetWindowProperty(dpy, DefaultRootWindow(dpy), netActive, 0, 1, False, XA_WINDOW,
+                           &actualType, &actualFmt, &nitems, &bytesAfter, &prop);
+    int activeError = gdk_x11_display_error_trap_pop(gdkDpy);
+    if (activeError || activeStatus != Success || !prop || nitems == 0) {
         if (prop) XFree(prop);
         return false;
     }
@@ -530,8 +545,12 @@ static bool isOtherWindowFullscreen(LinuxApp& app) {
     int stFmt = 0;
     unsigned long stItems = 0, stAfter = 0;
     unsigned char* stProp = nullptr;
-    if (XGetWindowProperty(dpy, activeWin, netWmState, 0, 32, False, XA_ATOM,
-                           &stType, &stFmt, &stItems, &stAfter, &stProp) != Success || !stProp) {
+    gdk_x11_display_error_trap_push(gdkDpy);
+    int stateStatus = XGetWindowProperty(dpy, activeWin, netWmState, 0, 32, False, XA_ATOM,
+                           &stType, &stFmt, &stItems, &stAfter, &stProp);
+    int stateError = gdk_x11_display_error_trap_pop(gdkDpy);
+    if (stateError || stateStatus != Success || !stProp) {
+        if (stProp) XFree(stProp);
         return false;
     }
     bool isFs = false;
@@ -2839,10 +2858,13 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         // Draw the scene offscreen and composite it once through the head ellipse: a clip set on
         // the GTK context can be reset by nested drawing, so the mask must wrap a single paint.
         static cairo_surface_t* layer = nullptr;
-        static int layerW = 0, layerH = 0;
-        if (!layer || layerW != w || layerH != h) {
+        static int layerW = 0, layerH = 0, layerScale = 0;
+        const int backingScale = gtk_widget_get_scale_factor(widget);
+        if (!layer || layerW != w || layerH != h || layerScale != backingScale) {
             if (layer) cairo_surface_destroy(layer);
-            layer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+            layer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w * backingScale, h * backingScale);
+            cairo_surface_set_device_scale(layer, backingScale, backingScale);
+            layerScale = backingScale;
             layerW = w;
             layerH = h;
         }
@@ -2865,6 +2887,14 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
                 g_app->physics.edgePeekHang.value);
             cairo_save(cr);
             cairo_scale(cr, (double)w / CatPhysics::CanvasWidth, (double)h / CatPhysics::CanvasHeight);
+            cairo_matrix_t compositeMatrix;
+            cairo_get_matrix(cr, &compositeMatrix);
+            if (std::fabs(g_app->settings.rotationDeg) > 0.01f) {
+                const double rad = g_app->settings.rotationDeg * 3.141592653589793 / 180.0;
+                const double fit = 1.0 - std::fabs(std::sin(rad)) * 0.14;
+                cairo_translate(cr, 180, 160); cairo_rotate(cr, rad); cairo_scale(cr, fit, fit); cairo_translate(cr, -180, -160);
+            }
+            if (g_app->settings.flipHorizontal) { cairo_translate(cr, 360, 0); cairo_scale(cr, -1, 1); }
             cairo_new_path(cr);
             // Visible body: inside the head ellipse plus the two paws. The paws sit outside the
             // cheek silhouette so they are their own region, and both are then clipped by the edge
@@ -2899,6 +2929,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
                 else cairo_rectangle(cr, mask.lineX - L, mask.lineY - L, L * 2.0, L);
                 cairo_clip(cr);
             }
+            cairo_set_matrix(cr, &compositeMatrix);
             cairo_scale(cr, (double)CatPhysics::CanvasWidth / w, (double)CatPhysics::CanvasHeight / h);
             cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
             cairo_set_source_surface(cr, layer, 0.0, 0.0);
@@ -2957,7 +2988,9 @@ static void applyEdgePeek(LinuxApp& app, int* gtkX, int* gtkY, bool dragging) {
     const int baseX = gtkX ? *gtkX : app.winX;
     const int baseY = gtkY ? *gtkY : app.winY;
     const float drawScale = std::max(0.2f, app.settings.scale * (float)cursorScale);
-    const edgepeek::CanvasPose pose = edgepeek::poseOf(CatRenderer::edgePeekSample(app.physics, activeSkin(app)));
+    auto sample = CatRenderer::edgePeekSample(app.physics, activeSkin(app));
+    sample.scruff = 0.0f;
+    const edgepeek::CanvasPose pose = edgepeek::poseOf(sample);
     float headX = 0.0f, headY = 0.0f;
     edgepeek::canvasToScreen(pose.anchorX, pose.anchorY, app.settings.flipHorizontal, app.settings.rotationDeg,
                               (float)baseX * cursorScale, (float)baseY * cursorScale, drawScale, true, headX, headY);
@@ -3671,7 +3704,7 @@ static gboolean onFrameTick(gpointer) {
                                    g_app->physics.scruffDizzyIntensity.value);
     g_app->physics.skinSwap.update(curSkin, dt, g_app->settings.skinSwapAnimation);
     const bool gamepadPoseChanged = wasHoldingGamepad != g_app->physics.holdsGamepad();
-    if (gamepadPoseChanged) updateInputShape(*g_app);
+    if (gamepadPoseChanged || g_app->physics.edgePeek.value > 0.001f) updateInputShape(*g_app);
 
     // Idle dirty-check: skip gtk_widget_queue_draw when completely static to achieve 0fps idle redraw.
     struct RenderedPoseSnapshot {
@@ -3884,7 +3917,9 @@ int main(int argc, char** argv) {
         setAutoStartEnabled(true);
     }
 
+    app.input.suppressStats = [&] { return app.passwordFocus.suppressKeyVisuals(); };
     app.input.onKeyDown = [&](PhysicalKey k, uint16_t keycode) {
+        if (app.passwordFocus.suppressKeyVisuals()) return;
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
@@ -3893,7 +3928,6 @@ int main(int argc, char** argv) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
-        if (app.passwordFocus.suppressKeyVisuals()) return;
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
         app.keySound.keyDown(isWideKeySound(k));

@@ -211,7 +211,7 @@ private:
                     }
                     wrote = true;
                 }
-                if (!primed) { waveOutRestart(wo); primed = true; }
+                if (!writeFailed && !primed) { waveOutRestart(wo); primed = true; }
                 if (!writeFailed && !wrote) WaitForSingleObject(done, 5);
                 std::lock_guard<std::mutex> lock(threadMutex_);
                 stopping = stop_;

@@ -29,7 +29,8 @@ int main(int argc, const char *argv[]) {
             int ret = select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv);
             if (ret > 0 && FD_ISSET(STDIN_FILENO, &fds)) {
                 char buf[kInputBufferSize];
-                if (fgets(buf, sizeof(buf), stdin)) {
+                if (!fgets(buf, sizeof(buf), stdin)) { shouldExit = YES; break; }
+                {
                     NSString *command =
                         [[NSString alloc] initWithUTF8String:buf];
                     command = [command

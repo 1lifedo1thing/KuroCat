@@ -297,7 +297,7 @@ public:
     static CatHitZone hitTest(Pt p, const CatPhysics& physics, const SkinSpec& skin) {
         // Match hit testing to the mask the renderer actually applied, so whatever is left visible
         // on screen — the eye band while parked, the propped-up chest while revealed — is grabbable.
-        if (physics.edgePeek.value > 0.30f) {
+        if (physics.edgePeek.value > 0.01f) {
             edgepeek::HeadSample sample = edgePeekSample(physics, skin);
             sample.scruff = 0.0f;
             const edgepeek::CanvasPose pose = edgepeek::poseOf(sample);
