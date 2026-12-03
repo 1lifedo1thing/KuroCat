@@ -92,7 +92,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.1";
+constexpr const wchar_t* APP_VERSION = L"1.7.2";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -5307,15 +5307,15 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
-        L"• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或系统提示音误触发戴耳机；Windows 改为逐音频会话校验进程与峰值，仅在网易云、Apple Music、QQ 音乐、Spotify、汽水音乐等专用音乐播放器有声音时戴上耳机。\n\n"
-        L"• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少吵闹与沙沙白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
-        L"• 音频与稳定性修复：修复音频设备切换/短暂不可用后永久静音、呼噜音量为 0 仍占声卡、试听释放线程隐患以及异常断流恢复问题。",
-        L"• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and system dings no longer trigger headphones; WASAPI checks per-session process identity and meter peaks so headphones appear only for dedicated music players.\n\n"
-        L"• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
-        L"• Audio Reliability Fixes: Automatically recovers after transient audio device switches, releases the audio device when purr volume is 0, and eliminates preview thread lifetime hazards.",
-        L"• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и системные уведомления больше не включают наушники — WASAPI проверяет процесс и уровень сигнала музыкальных плееров.\n\n"
-        L"• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
-        L"• Надёжность звука: восстановление после переключения аудиоустройств и освобождение устройства при нулевой громкости мурлыканья."
+        L"• 屏幕贴边扒边与密码框闭眼：拖到屏幕四边外沿会扒住边缘只露眼睛和双前爪（鼠标靠近探头、拖回解锁）；聚焦密码框时自动闭眼并暂停按键动画、键帽气泡、按键音效与击键统计。\n\n"
+        L"• 设置窗口全面重绘 + 系统 SMTC 耳机识别：开关、下拉框与滑块统一自绘外观（浅/深色随系统、离屏防闪烁）；耳机检测结合系统 SMTC 与会话峰值，支持浏览器播放并避免 DAW 空闲误触发。\n\n"
+        L"• 稳定性与输入/音频修复：修复跨不同 DPI 显示器拖拽弹回原屏、Colemak 等自定义键盘布局重复键/提前释放、OBS 隐藏桌面视线与触摸判定、隐藏停呼噜，以及 48 kHz 立体声预填充音频缓冲优化。",
+        L"• Edge Peek & Password Privacy: Drag the cat past any screen edge to cling with eyes and paws peeking out; focusing a password field automatically closes its eyes and pauses key visuals, sounds, and counters.\n\n"
+        L"• Restyled Settings & SMTC Headphone Detection: Unified owner-drawn switches, dropdowns, and sliders with flicker-free painting; headphone detection combines Windows SMTC with per-session audio peaks so browsers work without idle DAW false positives.\n\n"
+        L"• Input, Audio & Multi-DPI Fixes: Fixed snap-back when dragging across different-DPI monitors, duplicate/early-released keys on custom layouts like Colemak, OBS desktop-hide gaze/petting, hidden-state purr silencing, and stereo prefilled waveOut buffering.",
+        L"• Выглядывание из-за края и закрытие глаз на паролях: перетащите кота за край экрана, чтобы он выглядывал лапками и глазами; в полях пароля кот закрывает глаза и ставит на паузу анимацию, звук и счётчик клавиш.\n\n"
+        L"• Обновлённые настройки и наушники через SMTC: единая отрисовка переключателей, списков и ползунков без мерцания; наушники определяются через системный SMTC и пики сессий (работают браузеры без ложных срабатываний DAW).\n\n"
+        L"• Исправления: перетаскивание между мониторами с разным DPI, повторы клавиш на раскладках вроде Colemak, взгляд при скрытии в OBS, отключение мурлыканья при скрытии и стереобуферизация waveOut."
     );
     showUpdateResultWindow(
         app, UpdateDialogKind::UpToDate, title, heading, body, false, false,

@@ -43,7 +43,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.1"
+#define KUROCAT_VERSION_STR "1.7.2"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -2639,15 +2639,15 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或全局 ALSA/PipeWire 占麦误触发戴耳机，仅在白名单音乐播放器通过 MPRIS 播放时戴上耳机。\n\n"
-        "• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
-        "• 音频与渲染修复：修复自定义皮肤头部花纹转头时冻结偏移、ALSA 异常恢复丢音频块、设备临时不可用后永久静音以及呼噜音量为 0 仍占声卡问题。",
-        "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and generic ALSA/PipeWire playback no longer trigger headphones; headphones now require a trusted MPRIS music player with Playing status.\n\n"
-        "• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
-        "• Audio & Rendering Fixes: Fixed frozen head markings when turning head on custom skins, ALSA recovery frame drops, permanent mute after transient device unavailability, and zero-volume purr holding the audio device.",
-        "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и фоновые процессы больше не включают наушники — проверяется статус Playing в MPRIS у доверенных плееров.\n\n"
-        "• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
-        "• Исправления звука и графики: устранено замирание узоров головы при повороте в пользовательских скинах, потеря кадров ALSA при восстановлении и удержание аудиоустройства при нулевой громкости."
+        "• 屏幕贴边扒边与密码框闭眼：拖到屏幕四边外沿会扒住边缘只露眼睛和双前爪（鼠标靠近探头、拖回解锁）；AT-SPI 识别密码框焦点时自动闭眼并暂停按键动画、键帽气泡、按键音效与击键统计。\n\n"
+        "• MPRIS 浏览器耳机识别与字形回退：任意 MPRIS 正在播放的播放器（含浏览器）均可触发耳机；键帽、手柄气泡与编辑缩放提示缺字时通过 PangoCairo 自动回退系统字体并缓存排版。\n\n"
+        "• Wayland/X11 与性能修复：修复 XWayland 全屏检测 BadWindow 崩溃与桌面光标冻结、OBS 隐藏桌面视线与触摸判定、隐藏停呼噜，以及头部烘焙缓存精简与绘制时变换优化。",
+        "• Edge Peek & Password Privacy: Drag the cat past any screen edge to cling with eyes and paws peeking out; AT-SPI password focus closes the cat's eyes and pauses key visuals, sounds, and counters.\n\n"
+        "• MPRIS Headphone Detection & Font Fallback: Any MPRIS player reporting Playing (including browsers) triggers headphones; missing glyphs in keycap, gamepad, and edit labels now fall back via PangoCairo with layout caching.\n\n"
+        "• Wayland/X11 & Performance Fixes: Fixed XWayland fullscreen BadWindow SIGTRAP crash and desktop cursor freeze, OBS desktop-hide gaze/petting, hidden-state purr silencing, and leaner head bake caching.",
+        "• Выглядывание из-за края и закрытие глаз на паролях: перетащите кота за край экрана, чтобы он выглядывал; при фокусе на поле пароля через AT-SPI кот закрывает глаза и приостанавливает анимацию, звук и счётчик клавиш.\n\n"
+        "• Наушники по MPRIS и подбор шрифтов: наушники включаются для любого плеера MPRIS со статусом Playing (включая браузеры); недостающие символы в подсказках клавиш и геймпада подбираются через PangoCairo с кэшированием.\n\n"
+        "• Исправления Wayland/X11 и оптимизация: устранён краш BadWindow при проверке полноэкранного режима и зависание курсора на рабочем столе, исправлен взгляд при скрытии в OBS, отключение мурлыканья при скрытии и оптимизирован кэш головы."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
