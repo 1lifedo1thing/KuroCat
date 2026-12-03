@@ -52,6 +52,7 @@
 
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
+| **P2** | 已实现，待实机验证 | **密码框闭眼**：系统识别出密码框获得焦点时闭眼，并暂停按键动画、键帽提示和按键音效。 | macOS / Windows / Linux | 使用 Secure Event Input / 辅助功能、UI Automation 或 AT-SPI 的焦点元数据。 |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
 | **P1** | 🟢 已纳入 v1.7.0（待 Windows 实机复测） | **Windows 单次按键重复键帽（#75）**：按设备和来源隔离持键，关联跨源手势，释放后 Async 防重触发，清理拔除设备。 | Windows | PR [#88](https://github.com/chanke17/KuroCat/pull/88)；macOS C++17 回归、项目检查及构建、MinGW 编译通过；Windows 11 26H2 实机验证待完成 |
 | **P0** | ✅ **已发布（v1.7.0）** | **macOS 使用键盘改键工具（如 Karabiner-Elements）时运行 1–2 小时后卡死**：部分键盘被独占导致 `IOHIDManagerOpen` 报错，`tryStartHID()` 每 1.5 秒新建管理器并泄漏内核 HID 连接。现复用同一个管理器，仅权限被拒视为失败。 | macOS | PR [#87](https://github.com/chanke17/KuroCat/pull/87)；Windows / Linux 无同类问题 |
@@ -87,6 +88,10 @@
 ---
 
 ## 三、历史版本更新与 Bug 修复全量记录
+
+### 未发布
+
+- **密码框闭眼**：密码框获得焦点时闭眼，并暂停按键动画、提示和音效。
 
 ### `v1.7.1`（2026-12-02）
 

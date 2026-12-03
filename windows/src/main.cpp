@@ -59,6 +59,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
 
 #ifndef AUDCLNT_S_NO_SINGLE_PROCESS
@@ -231,6 +232,7 @@ struct RenderedPoseSnapshot {
     int language = 0;
     bool isMusicPlaying = false;
     int gamepadFrame = -1;
+    bool passwordFieldFocused = false;
     bool foregroundBlocksKeys = false;
     bool leftMouseDown = false;
     bool rightMouseDown = false;
@@ -254,6 +256,7 @@ struct RenderedPoseSnapshot {
                flipHorizontal == o.flipHorizontal && rotationDeg10 == o.rotationDeg10 &&
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
+               passwordFieldFocused == o.passwordFieldFocused &&
                isMusicPlaying == o.isMusicPlaying && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
@@ -278,6 +281,7 @@ struct AppState {
 
     CatSettings settings;
     KeySoundPlayer keySound;
+    PasswordFocus passwordFocus;
     InputEngine input;
     CatPhysics physics;
     WindowsGamepadInput gamepadInput;
@@ -4794,6 +4798,7 @@ void tickAndRender(AppState& app) {
     const SkinSpec& curSkin = activeSkin(app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
     updateGamepad(app,now,dt,curSkin.supportsGamepad());
+    app.physics.setPasswordFieldFocused(app.passwordFocus.isPassword());
     app.physics.step(dt, wr, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
@@ -4900,6 +4905,7 @@ void tickAndRender(AppState& app) {
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
+    curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
     curPose.leftMouseDown = app.input.leftMouseDown;
     curPose.rightMouseDown = app.input.rightMouseDown;
     curPose.activeKeyCount = app.input.activeKeys.size();
@@ -5832,6 +5838,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    app.passwordFocus.start();
 
     Gdiplus::GdiplusStartupInput gdipInput;
     ULONG_PTR gdipToken = 0;
@@ -5851,13 +5858,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
+        if (app.passwordFocus.isPassword()) return;
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
                                    &app.input.activeKeys, label);
         app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {
-        app.keySound.keyUp(isWideKeySound(k));
+        if (!app.passwordFocus.isPassword()) app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {

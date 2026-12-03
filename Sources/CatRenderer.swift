@@ -3594,7 +3594,7 @@ enum CatRenderer {
         ctx.fillEllipse(in: CGRect(x: -1.9, y: 10.1, width: 3.8, height: 2.8))
 
         let dazedDizzy = max(0, min(1, max(physics.dizzyIntensity.value, physics.scruffDizzyIntensity.value)))
-        if dazedDizzy > 0.28 {
+        if dazedDizzy > 0.28 && !physics.passwordFieldFocused {
             for x in [-11.8, 11.8] as [CGFloat] {
                 ctx.saveGState()
                 ctx.translateBy(x: x, y: 1.0)
@@ -4952,7 +4952,7 @@ enum CatRenderer {
 
         // Mode 0: Dizzy spinning spiral eyes (@ @) — appear AFTER initial golden stars warning (>0.28)!
         let dizzy = max(0, min(1, max(physics.dizzyIntensity.value, physics.scruffDizzyIntensity.value)))
-        if dizzy > 0.28 {
+        if dizzy > 0.28 && !physics.passwordFieldFocused {
             ctx.setFillColor(NSColor(calibratedRed: 0.98, green: 0.98, blue: 0.96, alpha: 0.95).cgColor)
             ctx.fillEllipse(in: CGRect(x: -11.5, y: -11.0, width: 23.0, height: 22.0))
             ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.18, alpha: 0.95).cgColor)
@@ -6236,7 +6236,7 @@ enum CatRenderer {
                 drawBeagleSprite(in: ctx, "bubble", cx: hx - 1 * sc, cy: hy + 51 * sc, sc: bubSc)
                 return
             }
-            if blinking && mode != "angry" && mode != "lift" {
+            if physics.passwordFieldFocused || (blinking && mode != "angry" && mode != "lift") {
                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx - 54 * sc, cy: hy + 16 * sc, sc: sc)
                 drawBeagleSprite(in: ctx, "eyeClosed", cx: hx + 26 * sc, cy: hy + 26 * sc, sc: sc, flipX: true)
                 drawBeagleSprite(in: ctx, "nose", cx: hx - 28 * sc, cy: hy + 50 * sc, sc: sc)
@@ -7874,8 +7874,8 @@ enum CatRenderer {
             let gazeX = (poseOverride != nil) ? 0 : physics.eyeGaze.x.value
             let gazeY = (poseOverride != nil) ? 0 : physics.eyeGaze.y.value
             let baseBlink = (poseOverride != nil) ? 0 : physics.blinkProgress
-            let blink = max(baseBlink, smoothstep(0.04, 0.44, morph))
-            let v2EyeDizzy = max(dizzy, max(0, min(1, physics.scruffDizzyIntensity.value)))
+            let blink = physics.passwordFieldFocused ? 1 : max(baseBlink, smoothstep(0.04, 0.44, morph))
+            let v2EyeDizzy = physics.passwordFieldFocused ? 0 : max(dizzy, max(0, min(1, physics.scruffDizzyIntensity.value)))
             drawV2BobaEye(
                 in: ctx,
                 center: CGPoint(x: 518, y: 262),

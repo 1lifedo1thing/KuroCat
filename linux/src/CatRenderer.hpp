@@ -2199,7 +2199,7 @@ private:
         fillEllipse(cr, 0.0, 11.5, 1.9, 1.4);
 
         double dazedDizzy = std::clamp((double)std::max(physics.dizzyIntensity.value, physics.scruffDizzyIntensity.value), 0.0, 1.0);
-        if (dazedDizzy > 0.28) {
+        if (dazedDizzy > 0.28 && !physics.passwordFieldFocused) {
             for (int side = 0; side < 2; ++side) {
                 double x = (side == 0) ? -11.8 : 11.8;
                 cairo_set_source_rgba(cr, 0.98, 0.98, 0.96, 0.95);
@@ -3413,7 +3413,7 @@ private:
 
         // Mode 0: Dizzy spinning spiral eyes (@ @) — appear AFTER initial golden stars warning (>0.28)
         float dizzy = std::clamp(std::max(physics.dizzyIntensity.value, physics.scruffDizzyIntensity.value), 0.0f, 1.0f);
-        if (dizzy > 0.28f) {
+        if (dizzy > 0.28f && !physics.passwordFieldFocused) {
             cairo_set_source_rgba(cr, 0.98, 0.98, 0.96, 0.95);
             cairo_new_path(cr);
             fillEllipse(cr, 0.0, 0.0, 11.5, 11.0);
@@ -4796,7 +4796,7 @@ private:
                 drawBeagleSprite(cr, atlas, SP_BUBBLE, hx - 1*sc, hy + 51*sc, bubSc);
                 return;
             }
-            if (blinking && mode != 2 && mode != 4) {
+            if (physics.passwordFieldFocused || (blinking && mode != 2 && mode != 4)) {
                 drawBeagleSprite(cr, atlas, SP_EYE_CLOSED, hx - 54*sc, hy + 16*sc, sc);
                 drawBeagleSprite(cr, atlas, SP_EYE_CLOSED, hx + 26*sc, hy + 26*sc, sc, 0.0, true);
                 drawBeagleSprite(cr, atlas, SP_NOSE, hx - 28*sc, hy + 50*sc, sc);
@@ -5688,8 +5688,9 @@ public:
             double gazeX = poseOverride ? 0.0 : (double)physics.eyeGaze.x.value;
             double gazeY = poseOverride ? 0.0 : (double)physics.eyeGaze.y.value;
             double baseBlink = poseOverride ? 0.0 : (double)physics.blinkProgress();
-            double blink = std::max(baseBlink, smoothstepD(0.04, 0.44, morph));
-            double v2Dizzy = poseOverride ? dizzy : std::max(dizzy, std::clamp((double)physics.scruffDizzyIntensity.value, 0.0, 1.0));
+            double blink = physics.passwordFieldFocused ? 1.0f : std::max(baseBlink, smoothstepD(0.04, 0.44, morph));
+            double v2Dizzy = physics.passwordFieldFocused ? 0.0 :
+                (poseOverride ? dizzy : std::max(dizzy, std::clamp((double)physics.scruffDizzyIntensity.value, 0.0, 1.0)));
             drawV2BobaEye(cr, { 518.0, 262.0 }, 47.5, true,  gazeX, gazeY, blink, hunt, v2Dizzy, (double)physics.dizzyPhase, anger, cream, ink, catLW);
             drawV2BobaEye(cr, { 652.0, 274.0 }, 46.5, false, gazeX, gazeY, blink, hunt, v2Dizzy, (double)physics.dizzyPhase, anger, cream, ink, catLW);
 

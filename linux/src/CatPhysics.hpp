@@ -462,13 +462,25 @@ public:
     bool isScruffDragging() const { return isScruffDragging_; }
     float breathingOffset() const { return std::sin(time * 2.1f) * 1.6f; }
 
+    bool passwordFieldFocused = false;
+
+    void setPasswordFieldFocused(bool focused) {
+        if (focused && !passwordFieldFocused) {
+            floatingKeycaps.clear();
+            keyGlow.clear();
+            kbSparkTimer = 0.0f;
+        }
+        passwordFieldFocused = focused;
+    }
+
     float effectiveEyeClosure() const {
+        if (passwordFieldFocused) return 1.0f;
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = std::max(sleepiness * 0.92f, yawnAmount * 0.96f);
         return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, sleepClose)));
     }
 
-    bool isHappyClosedEyes() const { return petHeadIntensity > 0.45f; }
+    bool isHappyClosedEyes() const { return passwordFieldFocused || petHeadIntensity > 0.45f; }
     bool isBlissfulSquint() const { return petBodyIntensity > 0.35f && !isHappyClosedEyes(); }
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings,
@@ -726,8 +738,10 @@ public:
         time += dt;
 
         double now = nowSeconds();
-        const auto& activeKeys = engine.activeKeys;
-        const auto& orderedKeys = engine.pressedOrder;
+        static const std::unordered_set<PhysicalKey> noKeys;
+        const auto& activeKeys = passwordFieldFocused ? noKeys : engine.activeKeys;
+        static const std::vector<PhysicalKey> noOrderedKeys;
+        const auto& orderedKeys = passwordFieldFocused ? noOrderedKeys : engine.pressedOrder;
 
         if (now - lastPetTime_ > 0.28) {
             petHeadIntensity = std::max(0.0f, petHeadIntensity - dt * 1.4f);

@@ -831,18 +831,28 @@ final class CatPhysics {
     var kbSparkTimer: CGFloat = 0
     var kbSparkKey: PhysicalKey? = nil
 
+    var passwordFieldFocused = false {
+        didSet {
+            if passwordFieldFocused && !oldValue {
+                floatingKeycaps.removeAll()
+                keyGlow.removeAll()
+                kbSparkTimer = 0
+            }
+        }
+    }
+
     // Computed eye closure (0 = wide open, 0.55 = half squint, 1 = fully closed)
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let sleepClose = max(sleepiness * 0.92, yawnAmount * 0.96)
-        return min(1.0, max(blinkProgress, max(petClose, sleepClose)))
+        return passwordFieldFocused ? 1 : min(1.0, max(blinkProgress, max(petClose, sleepClose)))
     }
 
     var breathingOffset: CGFloat { sin(time * 2.1) * 1.6 }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
     var isHappyClosedEyes: Bool {
-        petHeadIntensity > 0.45
+        passwordFieldFocused || petHeadIntensity > 0.45
     }
 
     var isBlissfulSquint: Bool {
@@ -1169,8 +1179,8 @@ final class CatPhysics {
         let kpm = CGFloat(engine.currentKPM)
         let activeSkin = CatSettings.shared.activeSkin
         updateSkinSwap(activeSkin, dt: dt)
-        let activeKeys = scripted?.activeKeys ?? engine.activeKeys
-        let orderedKeys = scripted?.orderedKeys ?? engine.pressedOrder
+        let activeKeys = passwordFieldFocused ? [] : (scripted?.activeKeys ?? engine.activeKeys)
+        let orderedKeys = passwordFieldFocused ? [] : (scripted?.orderedKeys ?? engine.pressedOrder)
         let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
         let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
