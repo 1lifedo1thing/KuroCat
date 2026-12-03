@@ -131,6 +131,8 @@ jobs:
 
       - name: Test edge peek placement (shared/EdgePeek.hpp)
         run: c++ -std=c++17 -O2 -Wall -Wextra -I shared tests/edge-peek/edge_peek_test.cpp -o "$RUNNER_TEMP/edge_peek_test" && "$RUNNER_TEMP/edge_peek_test"
+      - name: Test music-player fallback list (shared/music-players.json -> generated blocks)
+        run: python3 scripts/gen-music-players.py --check && c++ -std=c++17 -O2 -Wall -Wextra -I shared tests/music-players/music_players_test.cpp -o "$RUNNER_TEMP/music_players_test" && "$RUNNER_TEMP/music_players_test"
 
       # macOS remembers Input Monitoring permission by code signature. Signing every release with the
       # same certificate (created once by scripts/create-macos-signing-cert.sh) keeps the permission

@@ -858,6 +858,760 @@ public:
         engine.pollMouse(dt);
 
         double now = nowSeconds();
-        const auto& activeKeys = engine.activeKeys;
-        const std::vector<PhysicalKey> noPoseKeys;
-        const auto& orderedKeys = edgePeekHold ? noPoseKeys : engine.pressedOrder;
+        static const std::unordered_set<PhysicalKey> noKeys;
+        const auto& activeKeys = passwordFieldFocused ? noKeys : engine.activeKeys;
+        static const std::vector<PhysicalKey> noOrderedKeys;
+        const auto& orderedKeys = (passwordFieldFocused || edgePeekHold) ? noOrderedKeys : engine.pressedOrder;
+
+        // 1. Petting decay & sparkles
+        if (now - lastPetTime_ > 0.28) {
+            petHeadIntensity = std::max(0.0f, petHeadIntensity - dt * 1.4f);
+            petBodyIntensity = std::max(0.0f, petBodyIntensity - dt * 1.2f);
+            if (petHeadIntensity < 0.05f && petBodyIntensity < 0.05f) {
+                isCurrentlyPetting_ = false;
+                petStrokeAccum_ = 0.0f;
+            }
+        } else if (petHeadIntensity > 0.55f || petBodyIntensity > 0.55f) {
+            petSparkleCooldown_ -= dt;
+            if (petSparkleCooldown_ <= 0.0f) {
+                petSparkleCooldown_ = 0.42f;
+                sparkles.push_back({
+                    { SeatAnchor.x + randRange(-44.0f, 44.0f), 88.0f + randRange(-14.0f, 18.0f) },
+                    { randRange(-10.0f, 10.0f), -24.0f },
+                    0.0f, 0.9f, false
+                });
+            }
+        }
+
+        // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
+        if (gamepadConnected() && (!hadGamepad || gamepad.keys || std::abs(gamepad.x)+std::abs(gamepad.y) > 0.04f)) {
+            lastGamepadActivity = now;
+        }
+        hadGamepad = gamepadConnected();
+        double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
+        double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
+        if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
+            isYawning_ = true;
+            hasYawnedThisIdle_ = true;
+            yawnTimer_ = 0.0f;
+        }
+        if (!activeKeys.empty() || idleSec < 5.0) {
+            isYawning_ = false;
+            hasYawnedThisIdle_ = false;
+            yawnAmount = std::max(0.0f, yawnAmount - dt * 6.0f);
+        } else if (isYawning_) {
+            yawnTimer_ += dt;
+            if (yawnTimer_ < 0.65f) {
+                float u = yawnTimer_ / 0.65f;
+                yawnAmount = u * u * (3.0f - 2.0f * u);
+            } else if (yawnTimer_ < 1.55f) {
+                yawnAmount = 1.0f;
+            } else if (yawnTimer_ < 2.35f) {
+                float u = (2.35f - yawnTimer_) / 0.80f;
+                yawnAmount = u * u * (3.0f - 2.0f * u);
+            } else {
+                yawnAmount = 0.0f;
+                isYawning_ = false;
+            }
+        } else {
+            yawnAmount = std::max(0.0f, yawnAmount - dt * 4.0f);
+        }
+        if (activeKeys.empty() && idleSec > 45.0) {
+            float targetSleep = std::min(1.0f, (float)((idleSec - 45.0) / 35.0));
+            sleepiness += (targetSleep - sleepiness) * dt * 1.5f;
+            if (sleepiness > 0.8f) {
+                sleepZCooldown_ -= dt;
+                if (sleepZCooldown_ <= 0.0f) {
+                    sleepZCooldown_ = 2.6f;
+                    sparkles.push_back({ { SeatAnchor.x + 42.0f, 100.0f }, { 12.0f, -18.0f }, 0.0f, 1.1f, true });
+                }
+            }
+        } else {
+            sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
+        }
+
+        // 2b. Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
+        // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
+        float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
+        if (edgePeekHold) {
+            huntIntensity.target = 0.0f;
+            fastMouseDuration_ = 0.0f;
+            dizzyTimer_ = 0.0f;
+        } else if (settings.alwaysHunt) {
+            huntIntensity.target = 1.0f;
+            fastMouseDuration_ = 0.0f;
+            dizzyTimer_ = 0.0f;
+        } else if (!isScruffDragging_ && dizzyTimer_ <= 0.0f && mouseSpeed > 1500.0f && petHeadIntensity < 0.25f && petBodyIntensity < 0.25f) {
+            float boost = std::min(1.0f, (mouseSpeed - 1500.0f) / 1800.0f);
+            huntIntensity.target = std::min(1.0f, huntIntensity.target + (0.40f + boost * 1.25f) * dt);
+            sleepiness = 0.0f;
+        } else {
+            huntIntensity.target = std::max(0.0f, huntIntensity.target - dt * 1.15f);
+        }
+        huntIntensity.step(dt, 85.0f, 16.0f);
+        float hunt = std::clamp(huntIntensity.value, 0.0f, 1.0f);
+
+        if (!settings.alwaysHunt && !isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
+            fastMouseDuration_ += dt;
+            if (fastMouseDuration_ >= 10.0f) {
+                dizzyTimer_ = 6.0f;
+                fastMouseDuration_ = 0.0f;
+                huntIntensity.target = 0.0f;
+                sleepiness = 0.0f;
+            }
+        } else if (dizzyTimer_ <= 0.0f) {
+            fastMouseDuration_ = std::max(0.0f, fastMouseDuration_ - dt * 1.5f);
+        }
+        if (dizzyTimer_ > 0.0f) {
+            dizzyTimer_ = std::max(0.0f, dizzyTimer_ - dt);
+            dizzyIntensity.target = 1.0f;
+            dizzyPhase += dt * 7.5f;
+        } else if (fastMouseDuration_ > 6.8f) {
+            // Stage 2 (6.8s -> 10.0s): Pre-dizzy warning — stars appear first, then spiral eyes & upright wobble!
+            float pre = std::min(1.0f, (fastMouseDuration_ - 6.8f) / 3.2f);
+            dizzyIntensity.target = pre * 0.48f;
+            dizzyPhase += dt * 7.5f;
+        } else {
+            dizzyIntensity.target = 0.0f;
+        }
+        dizzyIntensity.step(dt, 75.0f, 14.0f);
+        float dizzy = std::clamp(dizzyIntensity.value, 0.0f, 1.0f);
+
+        if (!settings.enableDragAnimation && isScruffDragging_) {
+            isScruffDragging_ = false;
+        }
+        if (isScruffDragging_) {
+            scruffHoldTime += dt;
+            scruffDropTimer = 0.0f;
+            float frameScale = (1.0f / 60.0f) / std::max(dt, 1.0f / 120.0f);
+            float instDx = scruffDragAccumX_ * frameScale;
+            float instDy = scruffDragAccumY_ * frameScale;
+            scruffDragAccumX_ = 0.0f;
+            scruffDragAccumY_ = 0.0f;
+            scruffDragDx_ = scruffDragDx_ * 0.52f + instDx * 0.85f;
+            scruffDragDy_ = scruffDragDy_ * 0.52f + instDy * 0.85f;
+
+            float shakeSpeed = std::hypot(instDx, instDy);
+            if (shakeSpeed > 9.0f) {
+                float dirDot = instDx * scruffShakeDir_.x + instDy * scruffShakeDir_.y;
+                if ((scruffShakeDir_.x != 0.0f || scruffShakeDir_.y != 0.0f) && dirDot < -16.0f) {
+                    scruffShakeLastReversal_ = time;
+                    scruffShakeDir_ = { instDx, instDy };
+                } else if (scruffShakeDir_.x == 0.0f && scruffShakeDir_.y == 0.0f) {
+                    scruffShakeDir_ = { instDx, instDy };
+                }
+            }
+            if (shakeSpeed > 7.5f && (time - scruffShakeLastReversal_) <= 0.48f) {
+                scruffShakeDuration += dt;
+                if (scruffShakeDuration >= 1.2f) {
+                    scruffDizzyTimer_ = 2.5f;
+                    scruffShakeDuration = 0.0f;
+                }
+            } else {
+                scruffShakeDuration = std::max(0.0f, scruffShakeDuration - dt * 1.4f);
+            }
+        } else {
+            scruffDropTimer = std::max(0.0f, scruffDropTimer - dt);
+            if (scruffDrag.value < 0.02f) scruffHoldTime = 0.0f;
+            if (scruffDrag.value < 0.005f) scruffStartedHoldingPen = false;
+            scruffDragDx_ *= 0.80f;
+            scruffDragDy_ *= 0.80f;
+            scruffShakeDuration = 0.0f;
+        }
+        if (scruffDizzyTimer_ > 0.0f) {
+            scruffDizzyTimer_ = std::max(0.0f, scruffDizzyTimer_ - dt);
+            scruffDizzyIntensity.target = 1.0f;
+            if (dizzyTimer_ <= 0.0f && fastMouseDuration_ <= 6.8f) dizzyPhase += dt * 7.5f;
+        } else {
+            scruffDizzyIntensity.target = 0.0f;
+        }
+        scruffDizzyIntensity.step(dt, 90.0f, 15.0f);
+        scruffDrag.target = isScruffDragging_ ? 1.0f : 0.0f;
+        scruffSwing.target = isScruffDragging_ ? 0.92f * std::tanh(scruffDragDx_ / 18.0f) : 0.0f;
+        scruffSwingY.target = isScruffDragging_ ? 0.78f * std::tanh(-scruffDragDy_ / 18.0f) : 0.0f;
+        scruffTailSwing.target = isScruffDragging_ ? 1.22f * std::tanh(scruffDragDx_ / 16.0f) : 0.0f;
+        scruffDrag.step(dt, 190.0f, 17.0f);
+        scruffSwing.step(dt, 92.0f, 7.4f);
+        scruffSwingY.step(dt, 108.0f, 8.4f);
+        scruffTailSwing.step(dt, 58.0f, 5.2f);
+        float scruff = std::clamp(scruffDrag.value, 0.0f, 1.0f);
+
+        lieIntensity.target = (!edgePeekHold && !isScruffDragging_ && dizzyTimer_ <= 0.0f && sleepiness > 0.65f)
+            ? std::min(1.0f, (sleepiness - 0.65f) / 0.30f) : 0.0f;
+        lieIntensity.step(dt, 55.0f, 14.0f);
+        float lie = std::clamp(lieIntensity.value, 0.0f, 1.0f);
+        float classicSleepBlend = isClassicBuiltIn ? lie * lie * (3.0f - 2.0f * lie) : 0.0f;
+
+        // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
+        // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
+        float kpmVal = (float)engine.currentKPM();
+        if (edgePeekHold || !settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
+            fastTypeAccum_ = 0.0f;
+            angerBurstTimer_ = 0.0f;
+            angerCooldown_ = std::max(0.0f, angerCooldown_ - dt);
+            angerIntensity.target = 0.0f;
+        } else if (angerBurstTimer_ > 0.0f) {
+            float sootheMul = (petHeadIntensity > 0.25f || petBodyIntensity > 0.25f || kpmVal < 80.0f) ? 2.6f : 1.0f;
+            angerBurstTimer_ = std::max(0.0f, angerBurstTimer_ - dt * sootheMul);
+            angerIntensity.target = std::min(1.0f, angerBurstTimer_ / 0.7f);
+        } else {
+            if (angerCooldown_ > 0.0f) {
+                angerCooldown_ = std::max(0.0f, angerCooldown_ - dt);
+                fastTypeAccum_ = std::max(0.0f, fastTypeAccum_ - dt * 1.2f);
+            } else if (kpmVal >= 260.0f) {
+                float speedFactor = std::min(1.8f, 0.75f + (kpmVal - 260.0f) / 220.0f);
+                fastTypeAccum_ += dt * speedFactor;
+                if (fastTypeAccum_ >= 3.2f) {
+                    angerBurstTimer_ = 4.2f;
+                    angerCooldown_ = 28.0f + (float)(((int)(time * 13.0f)) % 9) - 4.0f;
+                    fastTypeAccum_ = 0.0f;
+                }
+            } else {
+                fastTypeAccum_ = std::max(0.0f, fastTypeAccum_ - dt * 0.9f);
+            }
+            angerIntensity.target = 0.0f;
+        }
+        angerIntensity.step(dt, 70.0f, 14.0f);
+        float anger = std::clamp(angerIntensity.value, 0.0f, 1.0f);
+
+        // 3. Limb assignment (Left Paw, Right Paw, 3-Key Hind Foot!)
+        constexpr double tapHoldWindow = 0.14;
+        bool mouseRecent = (now - engine.lastMouseMoveTime < 2.2) || engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
+        bool mouseActivelyUsed = (now - engine.lastMouseMoveTime < 0.75) || engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
+
+        std::vector<PhysicalKey> leftCands, rightCands;
+        for (PhysicalKey k : orderedKeys) {
+            if (prefersViewerLeftPaw(k)) leftCands.push_back(k);
+            else rightCands.push_back(k);
+        }
+
+        PhysicalKey leftKey = leftCands.empty() ? PhysicalKey::None : leftCands.back();
+        PhysicalKey rightKey = rightCands.empty() ? PhysicalKey::None : rightCands.back();
+        PhysicalKey footKey = PhysicalKey::None;
+
+        if (leftKey == PhysicalKey::None && rightCands.size() >= 2 && !mouseActivelyUsed) {
+            auto sorted = rightCands;
+            std::sort(sorted.begin(), sorted.end(), [](PhysicalKey a, PhysicalKey b) {
+                return KeyboardLayout::canvasPointForKey(a).x < KeyboardLayout::canvasPointForKey(b).x;
+            });
+            leftKey = sorted.front();
+            rightKey = sorted.back();
+        } else if (rightKey == PhysicalKey::None && leftCands.size() >= 2) {
+            auto sorted = leftCands;
+            std::sort(sorted.begin(), sorted.end(), [](PhysicalKey a, PhysicalKey b) {
+                return KeyboardLayout::canvasPointForKey(a).x < KeyboardLayout::canvasPointForKey(b).x;
+            });
+            leftKey = sorted.front();
+            rightKey = sorted.back();
+        }
+
+        if (settings.footEasterEgg) {
+            if (orderedKeys.size() >= 3) {
+                for (PhysicalKey k : orderedKeys) {
+                    if (k != leftKey && k != rightKey) { footKey = k; break; }
+                }
+            } else if (mouseActivelyUsed && leftKey == PhysicalKey::None && rightCands.size() >= 2) {
+                for (PhysicalKey k : rightCands) {
+                    if (k != rightKey) { footKey = k; break; }
+                }
+            }
+        }
+
+        if (recentLeftKey_ != PhysicalKey::None && now - recentLeftTime_ >= tapHoldWindow) {
+            recentLeftKey_ = PhysicalKey::None;
+        }
+        if (recentRightKey_ != PhysicalKey::None && now - recentRightTime_ >= tapHoldWindow) {
+            recentRightKey_ = PhysicalKey::None;
+        }
+        if (leftKey == PhysicalKey::None && recentLeftKey_ != PhysicalKey::None) {
+            leftKey = recentLeftKey_;
+        }
+        if (rightKey == PhysicalKey::None && recentRightKey_ != PhysicalKey::None) {
+            rightKey = recentRightKey_;
+        }
+        // Typing must not reach the limbs while the cat grips the edge: the tap-hold memory would
+        // otherwise keep feeding the last key every 0.14s, bending the body and the head sample and
+        // shoving the parked window along the edge.
+        if (edgePeekHold) {
+            leftKey = PhysicalKey::None;
+            rightKey = PhysicalKey::None;
+            footKey = PhysicalKey::None;
+            recentLeftKey_ = PhysicalKey::None;
+            recentRightKey_ = PhysicalKey::None;
+        }
+
+        // Subtle mini-mouse movement
+        bool hasRot = std::fabs(settings.rotationDeg) > 0.05f;
+        float rotRad = hasRot ? (settings.rotationDeg * 3.14159265f / 180.0f) : 0.0f;
+        float flipSign = settings.flipHorizontal ? -1.0f : 1.0f;
+        float rotVelDx = hasRot ? (engine.mouseVelocity.x * std::cos(-rotRad) - engine.mouseVelocity.y * std::sin(-rotRad)) : engine.mouseVelocity.x;
+        float rotVelDy = hasRot ? (engine.mouseVelocity.x * std::sin(-rotRad) + engine.mouseVelocity.y * std::cos(-rotRad)) : engine.mouseVelocity.y;
+        mouseOffset.setTarget({
+            std::clamp(rotVelDx * 0.0045f * flipSign, -5.5f, 5.5f),
+            std::clamp(rotVelDy * 0.0045f, -4.5f, 4.5f)
+        });
+        mouseOffset.step(dt, 120.0f, 16.0f);
+        mousePressLeft.step(dt, 400.0f, 24.0f);
+        mousePressRight.step(dt, 400.0f, 24.0f);
+        mousePressMiddle.step(dt, 400.0f, 24.0f);
+
+        Pt liveMouse = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y };
+
+        isTabletActive = (settings.tabletMode == 1) || (settings.tabletMode == 0 && engine.isTabletConnected());
+        if (isTabletActive) {
+            RECT monRect = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+            HMONITOR hm = MonitorFromPoint(engine.lastCursorPos, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi = {}; mi.cbSize = sizeof(mi);
+            if (hm && GetMonitorInfoW(hm, &mi)) monRect = mi.rcMonitor;
+            float mw = std::max(1.0f, (float)(monRect.right - monRect.left));
+            float mh = std::max(1.0f, (float)(monRect.bottom - monRect.top));
+            float nx = std::clamp((float)(engine.lastCursorPos.x - monRect.left) / mw, 0.0f, 1.0f);
+            float mappedNx = settings.flipHorizontal ? (1.0f - nx) : nx;
+            float ny = std::clamp((float)(engine.lastCursorPos.y - monRect.top) / mh, 0.0f, 1.0f);
+            tabletNib.setTarget(tabletQuadPoint(0.25f + mappedNx * 0.64f, 0.16f + ny * 0.68f));
+            tabletNib.step(dt, 240.0f, 20.0f);
+            tabletPenPress.target = engine.leftMouseDown ? 0.88f : 0.0f;
+            tabletPenPress.step(dt, 360.0f, 22.0f);
+            tabletPenTilt.target = std::clamp(engine.mouseVelocity.x * 0.00018f * flipSign, -0.22f, 0.22f);
+            tabletPenTilt.step(dt, 120.0f, 14.0f);
+        } else {
+            tabletPenPress.target = 0.0f;
+            tabletPenPress.step(dt, 300.0f, 22.0f);
+        }
+        for (int i = (int)tabletTrail.size() - 1; i >= 0; --i) {
+            tabletTrail[i].age += dt;
+            if (tabletTrail[i].age >= 0.72f) tabletTrail.erase(tabletTrail.begin() + i);
+        }
+
+        if (douniTyping && !edgePeekHold) {
+            douniSlapTimer = std::max(0.0f, douniSlapTimer - dt);
+            bool leftHeldNow = false;
+            bool rightHeldNow = false;
+            for (PhysicalKey k : activeKeys) {
+                if (prefersViewerLeftPaw(k)) leftHeldNow = true;
+                else rightHeldNow = true;
+            }
+            if (douniSlapTimer <= 0.08f) {
+                if (!leftHeldNow) {
+                    douniLeftRaise.target = 0.0f;
+                } else if (douniLeftRaise.target > 0.2f) {
+                    douniLeftRaise.target = -0.85f;
+                }
+                if (!rightHeldNow) {
+                    douniRightRaise.target = 0.0f;
+                } else if (douniRightRaise.target > 0.2f) {
+                    douniRightRaise.target = -0.85f;
+                }
+            }
+            douniLeftRaise.step(dt, 680.0f, 25.0f);
+            douniRightRaise.step(dt, 680.0f, 25.0f);
+            douniLeftKeyTarget.step(dt, 820.0f, 28.0f);
+            douniRightKeyTarget.step(dt, 820.0f, 28.0f);
+            kbImpactY.target = 0.0f;
+            kbImpactTilt.target = 0.0f;
+            kbImpactY.step(dt, 560.0f, 16.0f);
+            kbImpactTilt.step(dt, 500.0f, 14.0f);
+            kbSparkTimer = std::max(0.0f, kbSparkTimer - dt);
+        } else {
+            douniSlapTimer = 0.0f;
+            douniLeftRaise.target = 0.0f;
+            douniRightRaise.target = 0.0f;
+            kbImpactY.value = 0.0f;
+            kbImpactTilt.value = 0.0f;
+            kbSparkTimer = 0.0f;
+        }
+        if (douniSkin || beagleSkin) {
+            // Deliberate petting threshold for Douni; Beagle stays at desk showing Pose 2 happy blush on pet and curls to Pose 4 on sleep
+            bool wantsLoaf = !edgePeekHold && (beagleSkin
+                ? (!isScruffDragging_ && scruff < 0.08f && (lie > 0.45f || sleepiness > 0.48f))
+                : (!isScruffDragging_ && scruff < 0.08f && dizzy < 0.15f && hunt < 0.22f
+                    && (petHeadIntensity > 0.30f || isCurrentlyPetting_ || petBodyIntensity > 0.35f || sleepiness > 0.48f)));
+            douniLoafBlend.target = (!beagleSkin && wantsLoaf) ? 1.0f : 0.0f;
+            douniLoafBlend.step(dt, 52.0f, 13.5f);
+            bool typingNow = (douniSlapTimer > 0.04f || !activeKeys.empty());
+            bool tabletUsed = isTabletActive && (engine.leftMouseDown || mouseActivelyUsed);
+            bool wantsMouse = !edgePeekHold && !isScruffDragging_ && !wantsLoaf && !typingNow && (mouseActivelyUsed || tabletUsed);
+            douniMouseBlend.target = wantsMouse ? 1.0f : 0.0f;
+            douniMouseBlend.step(dt, wantsMouse ? 280.0f : 460.0f, wantsMouse ? 22.0f : 28.0f);
+            // Keep tablet ink trail alive for Xiao Douni when drawing on the hand-drawn comic tablet!
+            if (isTabletActive && wantsMouse && engine.leftMouseDown) {
+                Pt nib = tabletNib.point();
+                if (tabletTrail.empty() || std::hypot(nib.x - tabletTrail.back().point.x, nib.y - tabletTrail.back().point.y) >= 1.8f) {
+                    tabletTrail.push_back({ nib, 0.0f });
+                    if (tabletTrail.size() > 28) tabletTrail.erase(tabletTrail.begin());
+                }
+            }
+        } else {
+            douniLoafBlend.value = 0.0f; douniLoafBlend.target = 0.0f;
+            douniMouseBlend.value = 0.0f; douniMouseBlend.target = 0.0f;
+        }
+        bool douniActive = douniTyping && (douniSlapTimer > 0.01f || !activeKeys.empty()) && scruff <= 0.25f && dizzy <= 0.35f && lie <= 0.45f;
+
+        if (scruff > 0.24f) {
+            float scruffS = scruff * scruff * (3.0f - 2.0f * scruff);
+            float liftSeatY = SeatAnchor.y - scruffS * 44.0f;
+            float lSway = scruffSwing.value * 24.0f + std::sin(time * 7.6f) * 3.0f;
+            float lBob  = std::cos(time * 7.6f) * 2.2f;
+            float rSway = scruffSwing.value * 24.0f + std::sin(time * 7.6f + 2.1f) * 3.0f;
+            float rBob  = std::cos(time * 7.6f + 2.1f) * 2.2f;
+            leftPaw.setTarget({ SeatAnchor.x + bodyShiftX.value - 20.0f + lSway, liftSeatY + 24.0f + lBob });
+            rightPaw.setTarget({ SeatAnchor.x + bodyShiftX.value + 16.0f + rSway, liftSeatY + 24.0f + rBob });
+            hindFoot.setTarget(HindFootRest);
+            hindFootActive.target = 0.0f;
+            leftPawTyping = true;
+            rightPawTyping = true;
+            leftPawOnMouse = false;
+        } else if (dizzy > 0.35f) {
+            leftPaw.setTarget(LeftPawRest);
+            rightPaw.setTarget(RightPawRest);
+            hindFoot.setTarget(HindFootRest);
+            hindFootActive.target = 0.0f;
+            leftPawTyping = false;
+            rightPawTyping = false;
+            leftPawOnMouse = false;
+        } else if (lie > 0.45f) {
+            leftPaw.setTarget(LeftPawRest);
+            rightPaw.setTarget(RightPawRest);
+            hindFoot.setTarget(HindFootRest);
+            hindFootActive.target = 0.0f;
+            leftPawTyping = false;
+            rightPawTyping = false;
+            leftPawOnMouse = false;
+        } else {
+            if (douniActive) {
+                float raise = std::clamp(douniLeftRaise.value, 0.0f, 1.18f);
+                float sx = SeatAnchor.x + bodyShiftX.value;
+                Pt downPt = (leftKey != PhysicalKey::None) ? KeyboardLayout::canvasPointForKey(leftKey) : Pt{ sx - 44.0f, 246.0f };
+                Pt highPt = { sx - 84.0f, 156.0f }; // High windup beside left cheek (Video 2!)
+                leftPaw.setTarget({ downPt.x + (highPt.x - downPt.x) * raise, downPt.y + (highPt.y - downPt.y) * raise });
+                leftPawTyping = true;
+                leftPawOnMouse = false;
+            } else if (leftKey != PhysicalKey::None) {
+                leftPaw.setTarget(KeyboardLayout::canvasPointForKey(leftKey));
+                leftPawTyping = true;
+                leftPawOnMouse = false;
+            } else if (!edgePeekHold && mouseRecent && sleepiness < 0.3f) {
+                if (isTabletActive) {
+                    Pt nib = tabletNib.point();
+                    leftPaw.setTarget(stylusPawGrip());
+                    if (engine.leftMouseDown) {
+                        if (tabletTrail.empty() || std::hypot(nib.x - tabletTrail.back().point.x, nib.y - tabletTrail.back().point.y) >= 1.8f) {
+                            tabletTrail.push_back({ nib, 0.0f });
+                            if (tabletTrail.size() > 28) tabletTrail.erase(tabletTrail.begin());
+                        }
+                    }
+                } else {
+                    leftPaw.setTarget({ liveMouse.x + 2.0f, liveMouse.y - 3.0f });
+                }
+                leftPawTyping = false;
+                leftPawOnMouse = true;
+            } else {
+                leftPaw.setTarget(LeftPawRest);
+                leftPawTyping = false;
+                leftPawOnMouse = false;
+            }
+
+            if (douniActive) {
+                float raise = std::clamp(douniRightRaise.value, 0.0f, 1.18f);
+                float sx = SeatAnchor.x + bodyShiftX.value;
+                Pt downPt = (rightKey != PhysicalKey::None) ? KeyboardLayout::canvasPointForKey(rightKey) : Pt{ sx + 22.0f, 246.0f };
+                Pt highPt = { sx - 8.0f, 158.0f }; // High windup curled right across the cheek/face (Video 2!)
+                rightPaw.setTarget({ downPt.x + (highPt.x - downPt.x) * raise, downPt.y + (highPt.y - downPt.y) * raise });
+                rightPawTyping = true;
+            } else if (rightKey != PhysicalKey::None) {
+                rightPaw.setTarget(KeyboardLayout::canvasPointForKey(rightKey));
+                rightPawTyping = true;
+            } else {
+                rightPaw.setTarget(RightPawRest);
+                rightPawTyping = false;
+            }
+
+            if (footKey != PhysicalKey::None) {
+                hindFoot.setTarget(KeyboardLayout::canvasPointForKey(footKey));
+                hindFootActive.target = 1.0f;
+            } else {
+                hindFoot.setTarget(HindFootRest);
+                hindFootActive.target = 0.0f;
+            }
+        }
+
+        // Count held physical keys, never key-repeat events or mouse buttons.
+        // Tail-only mode (!footEasterEgg && tailEasterEgg): 3+ keys (or 2+ keys while mouse is active) -> tail!
+        bool tailOnlyTrigger = !settings.footEasterEgg && (orderedKeys.size() >= 3 || (mouseActivelyUsed && leftKey == PhysicalKey::None && orderedKeys.size() >= 2 && rightKey != PhysicalKey::None));
+        bool tailActiveNow = !edgePeekHold && settings.tailEasterEgg && (activeKeys.size() >= 4 || tailOnlyTrigger);
+        tailTyping.target = tailActiveNow ? 1.0f : 0.0f;
+        tailTyping.step(dt, 180.0f, 24.0f);
+        // Marquee chase across the keyboard deck: a steady sweep that speeds up while
+        // several keys are held, so a chord visibly "fan out" the light.
+        if (settings.showsKeyboardMarquee()) {
+            marqueeBoost.target = std::clamp(((float)activeKeys.size() - 2.0f) / 5.0f, 0.0f, 1.0f);
+            marqueeBoost.step(dt, 90.0f, 20.0f);
+            marqueePhase = std::fmod(marqueePhase + dt * (0.42f + 0.40f * marqueeBoost.value), 1.0f);
+        }
+        PhysicalKey tailKey = PhysicalKey::None;
+        if (tailTyping.target > 0.0f) {
+            for (PhysicalKey k : orderedKeys) {
+                if (k != leftKey && k != rightKey && k != footKey) { tailKey = k; break; }
+            }
+        }
+        Pt tip = tailKey != PhysicalKey::None ? KeyboardLayout::canvasPointForKey(tailKey) : Pt{275.0f, 196.0f};
+        tip.y -= tailTyping.target * (1.0f + std::sin(time * 18.0f)) * 3.0f;
+        tailTip.setTarget(tip);
+        tailTip.step(dt, 280.0f, 26.0f);
+
+        tailFlickHold = std::max(0.0f, tailFlickHold - dt);
+        tailFlickCooldown = std::max(0.0f, tailFlickCooldown - dt);
+        if (tailFlickHold <= 0.0f) {
+            tailFlick.setTarget({0.0f, 0.0f});
+            tailCurl.target = 0.0f;
+            tailAgility.target = 0.0f;
+        }
+        tailFlick.step(dt, 150.0f, 12.0f);
+        tailCurl.step(dt, 135.0f, 10.5f);
+        tailAgility.step(dt, 40.0f, 10.0f);
+
+        leftPaw.step(dt, 360.0f, 24.0f);
+        rightPaw.step(dt, 360.0f, 24.0f);
+        hindFoot.step(dt, 320.0f, 22.0f);
+        hindFootActive.step(dt, 260.0f, 22.0f);
+
+        // 4. Body lean, squash & ear motion
+        float targetShiftX = 0.0f, targetBodyTilt = 0.0f;
+        if (leftPawOnMouse && !rightPawTyping) {
+            targetShiftX = -10.0f;
+            targetBodyTilt = -0.075f;
+        } else if (leftPawOnMouse && rightPawTyping) {
+            targetShiftX = -3.0f;
+            targetBodyTilt = (rightPaw.point().x - 196.0f) * 0.0008f;
+        } else if (leftPawTyping || rightPawTyping) {
+            float avgX = ((leftPawTyping ? leftPaw.point().x : 184.0f) + (rightPawTyping ? rightPaw.point().x : 184.0f)) * 0.5f;
+            targetShiftX = (avgX - 184.0f) * 0.14f;
+            targetBodyTilt = (avgX - 184.0f) * 0.0011f;
+        }
+        bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f);
+        bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f) + scruffSwing.value * scruff;
+        bodySquash.target = 1.0f - hunt * 0.11f + scruff * 0.16f;
+        // Parked, the head has to stay exactly where the window was snapped to: any offset here
+        // moves the sampled head and the window follows it (a slow creep while sleepy, a shiver
+        // while typing).
+        headOffsetY.target = edgePeekHold ? 0.0f
+            : (((leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f * (1.0f - classicSleepBlend) + hunt * 10.5f))
+                - scruff * 10.0f);
+        earFold.target = std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
+            + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
+        earTwitch.target = 0.0f;
+
+        bodyShiftX.step(dt, 140.0f, 18.0f);
+        bodyTilt.step(dt, 140.0f, 18.0f);
+        bodySquash.step(dt, 280.0f, 18.0f);
+        headOffsetY.step(dt, 180.0f, 19.0f);
+        earFold.step(dt, 120.0f, 16.0f);
+        earTwitch.step(dt, 320.0f, 16.0f);
+
+        // 5. 2.5D Head Turning (Yaw + Pitch) & Eye Tracking (Windows screen Y is top-down!)
+        bool typingRecently = !edgePeekHold && (!activeKeys.empty() || (now - engine.lastKeyActivityTime < 0.65));
+        bool mouseMovedRecently = (now - engine.lastMouseMoveTime < 1.2);
+        Pt eyeOrigin = { SeatAnchor.x + bodyShiftX.value, 124.0f + headOffsetY.value };
+
+        float winW = std::max(1.0f, (float)(windowRect.right - windowRect.left));
+        float winScale = std::max(0.2f, winW / CanvasWidth);
+        float headCanvasX = settings.flipHorizontal ? (CanvasWidth - eyeOrigin.x) : eyeOrigin.x;
+        float headCanvasY = eyeOrigin.y;
+        if (hasRot) {
+            float fitScale = 1.0f - std::fabs(std::sin(rotRad)) * 0.14f;
+            float dx = headCanvasX - CanvasWidth * 0.5f;
+            float dy = headCanvasY - CanvasHeight * 0.5f;
+            headCanvasX = CanvasWidth * 0.5f + (dx * std::cos(rotRad) - dy * std::sin(rotRad)) * fitScale;
+            headCanvasY = CanvasHeight * 0.5f + (dx * std::sin(rotRad) + dy * std::cos(rotRad)) * fitScale;
+        }
+        float headScreenX = (float)windowRect.left + headCanvasX * winScale;
+        float headScreenY = (float)windowRect.top  + headCanvasY * winScale;
+
+        float rawWorldDx = (float)engine.lastCursorPos.x - headScreenX;
+        float rawWorldDy = (float)engine.lastCursorPos.y - headScreenY;
+        float localWorldDx = 0.0f, localWorldDy = 0.0f;
+        edgepeek::mapLook(rawWorldDx, rawWorldDy, settings.rotationDeg, edgePeekHang.value, flipSign, localWorldDx, localWorldDy);
+        float curDx = localWorldDx / 290.0f;
+        float curDy = localWorldDy / 260.0f;
+        float curMag = std::hypot(curDx, curDy);
+        float clampedCur = std::min(1.0f, curMag);
+        float cursorNX = curMag > 0.001f ? (curDx / curMag) * clampedCur : 0.0f;
+        float cursorNY = curMag > 0.001f ? (curDy / curMag) * clampedCur : 0.0f;
+
+        float lookX = cursorNX, lookY = cursorNY;
+        if (typingRecently && !mouseMovedRecently && hasLastTypedPoint_) {
+            lookX = std::clamp((lastTypedPoint_.x - eyeOrigin.x) / 95.0f, -0.85f, 0.85f);
+            lookY = std::clamp((lastTypedPoint_.y - eyeOrigin.y) / 125.0f, -0.3f, 0.92f);
+        } else if (typingRecently && mouseMovedRecently && hasLastTypedPoint_) {
+            float kdx = std::clamp((lastTypedPoint_.x - eyeOrigin.x) / 95.0f, -0.85f, 0.85f);
+            lookX = cursorNX * 0.72f + kdx * 0.28f;
+            lookY = cursorNY * 0.72f + 0.25f;
+        }
+
+        float wantMusic = (isMusicPlaying && settings.autoHeadphonesOnMusic) ? 1.0f : 0.0f;
+        float musicRate = wantMusic > musicIntensity ? 3.2f : 2.0f;
+        musicIntensity += (wantMusic - musicIntensity) * std::min(1.0f, dt * musicRate);
+        if (musicIntensity < 0.002f && wantMusic == 0.0f) musicIntensity = 0.0f;
+        if (musicIntensity > 0.005f) {
+            musicPhase += dt * 5.86f;
+            if (musicPhase > 6283.18f) musicPhase -= 6283.18f;
+        }
+        float musicRhythm = musicIntensity * (1.0f - std::min(1.0f, sleepiness * 1.1f)) *
+                            (1.0f - std::min(1.0f, scruffDrag.value * 1.2f)) *
+                            (1.0f - std::min(1.0f, dizzyIntensity.value * 1.4f)) *
+                            (1.0f - std::min(1.0f, angerIntensity.value * 0.8f));
+        float musicNod = std::fabs(std::sin(musicPhase)) * 0.14f * musicRhythm;
+        float musicSway = std::sin(musicPhase * 0.5f) * 0.068f * musicRhythm;
+
+        if (holdsGamepad() || (edgePeekHold && gamepadConnected())) {
+            lookX = gamepad.x*0.34f;
+            lookY = 0.23f+gamepad.y*0.21f;
+            headYaw.target = lookX;
+            headPitch.target = lookY;
+        } else if (sleepiness > 0.45f) {
+            headYaw.target = 0.0f;
+            headPitch.target = 0.45f * sleepiness * (1.0f - 0.35f * classicSleepBlend);
+        } else {
+            headYaw.target = std::clamp(lookX, -1.0f, 1.0f);
+            headPitch.target = std::clamp(lookY + musicNod, -1.0f, 1.0f);
+        }
+        float headStiff = 88.0f + hunt * 75.0f;
+        float headDamp  = 14.5f + hunt * 4.5f;
+        headYaw.step(dt, headStiff, headDamp);
+        headPitch.step(dt, headStiff, headDamp);
+
+        if (now - lastPetTime_ > 0.28) {
+            headTilt.target = bodyTilt.target * 0.45f + headYaw.value * (0.11f + hunt * 0.05f) - headYaw.value * headPitch.value * 0.04f + lie * 0.12f * (1.0f - 0.5f * classicSleepBlend) + musicSway;
+        }
+        headTilt.step(dt, 130.0f, 16.0f);
+
+        // The cat is drawn rotated while it hangs off an edge, so the cursor direction has to be
+        // un-rotated first, otherwise the eyes look the wrong way (the top edge is a pure mirror).
+        float gazeX = lookX;
+        float gazeY = lookY;
+        const float peekHang = edgePeekHang.value * 0.017453292519943295f;
+        if (std::fabs(peekHang) > 0.001f) {
+            const float c = std::cos(peekHang);
+            const float s = std::sin(peekHang);
+            gazeX = lookX * c + lookY * s;
+            gazeY = -lookX * s + lookY * c;
+        }
+        eyeGaze.setTarget({ gazeX * 0.88f, gazeY * 0.85f });
+        eyeGaze.step(dt, 210.0f + hunt * 80.0f, 21.0f);
+
+        if (hindFootActive.value > 0.3f) {
+            pupilScale.target = 1.24f;
+        } else if (now - engine.lastKeyActivityTime > 0.45 && now - engine.lastMouseClickTime > 0.45) {
+            pupilScale.target = 1.0f;
+        }
+        pupilScale.step(dt, 150.0f, 18.0f);
+
+        // 6. Blinking (no blinking during locked-on hunting!)
+        if (isBlinking_) {
+            blinkTimer_ += dt;
+            constexpr float blinkDur = 0.14f;
+            if (blinkTimer_ >= blinkDur) {
+                isBlinking_ = false;
+                blinkProgress_ = 0.0f;
+                nextBlinkTime_ = time + randRange(2.6f, 5.6f);
+            } else {
+                blinkProgress_ = std::sin((blinkTimer_ / blinkDur) * 3.14159265f);
+            }
+        } else if (time >= nextBlinkTime_ && sleepiness < 0.5f && petHeadIntensity < 0.3f && hunt < 0.35f) {
+            isBlinking_ = true;
+            blinkTimer_ = 0.0f;
+        }
+
+        // 7. Tail wag speed
+        float kpmBoost = std::min(2.4f, (float)engine.currentKPM() / 160.0f);
+        float petBoost = std::max(petHeadIntensity, petBodyIntensity) * 1.4f;
+        float agilityBoost = std::clamp(tailAgility.value, 0.0f, 1.0f) * 3.2f;
+        float tailSpeed = 1.85f + kpmBoost + petBoost + hunt * 2.8f + anger * 3.5f + agilityBoost - sleepiness * 1.1f;
+        tailPhase += dt * tailSpeed;
+
+        // 8. Keycap glow decay
+        std::unordered_set<PhysicalKey> visualActive;
+        for (PhysicalKey k : activeKeys) visualActive.insert(visualKeyOf(k));
+        for (auto it = keyGlow.begin(); it != keyGlow.end(); ) {
+            if (visualActive.count(it->first)) {
+                it->second = 1.0f;
+                ++it;
+            } else {
+                it->second -= dt * 4.5f;
+                if (it->second <= 0.01f) it = keyGlow.erase(it);
+                else ++it;
+            }
+        }
+        for (PhysicalKey vk : visualActive) keyGlow[vk] = 1.0f;
+
+        // 9. Floating keycaps
+        for (int i = (int)floatingKeycaps.size() - 1; i >= 0; --i) {
+            auto& b = floatingKeycaps[i];
+            b.age += dt;
+            b.position.x += b.velocity.x * dt;
+            b.position.y += b.velocity.y * dt;
+            b.velocity.x *= (1.0f - dt * 2.4f);
+            b.velocity.y *= (1.0f - dt * 1.6f);
+            if (b.age >= b.lifetime) floatingKeycaps.erase(floatingKeycaps.begin() + i);
+        }
+
+        // 10. Sparkles / Sleep Z
+        for (int i = (int)sparkles.size() - 1; i >= 0; --i) {
+            auto& sp = sparkles[i];
+            sp.age += dt;
+            sp.position.x += sp.velocity.x * dt;
+            sp.position.y += sp.velocity.y * dt;
+            if (sp.age >= sp.lifetime) sparkles.erase(sparkles.begin() + i);
+        }
+    }
+
+private:
+    float nextBlinkTime_ = 3.2f;
+    float blinkProgress_ = 0.0f;
+    bool isBlinking_ = false;
+    float blinkTimer_ = 0.0f;
+
+    float petStrokeAccum_ = 0.0f;
+    double lastPetTime_ = 0.0;
+    bool isCurrentlyPetting_ = false;
+    float petSparkleCooldown_ = 0.0f;
+    float sleepZCooldown_ = 0.0f;
+
+    PhysicalKey recentLeftKey_ = PhysicalKey::None;
+    double recentLeftTime_ = 0.0;
+    PhysicalKey recentRightKey_ = PhysicalKey::None;
+    double recentRightTime_ = 0.0;
+    bool hasLastTypedPoint_ = false;
+    Pt lastTypedPoint_ = { 184.0f, 260.0f };
+
+    int badgeCascade_ = 0;
+    double lastBadgeTime_ = 0.0;
+
+    static float randRange(float a, float b) {
+        static thread_local std::mt19937 rng{ std::random_device{}() };
+        std::uniform_real_distribution<float> dist(a, b);
+        return dist(rng);
+    }
+
+    void spawnFloatingKeycap(const std::wstring& label, Pt pt, double now) {
+        if (edgePeekHold || label.empty()) return;
+        if (now - lastBadgeTime_ < 0.38) badgeCascade_ = (badgeCascade_ + 1) % 6;
+        else badgeCascade_ = 0;
+        lastBadgeTime_ = now;
+
+        static const float spread[6] = { -10.0f, 14.0f, -22.0f, 26.0f, 2.0f, 36.0f };
+        float dx = spread[badgeCascade_] + randRange(-3.0f, 3.0f);
+        float startX = std::clamp(pt.x + dx * 0.45f, 55.0f, 315.0f);
+        float startY = pt.y - 26.0f - (float)(badgeCascade_ % 2) * 8.0f;
+
+        floatingKeycaps.push_back({
+            label,
+            { startX, startY },
+            { dx * 0.65f, -36.0f - randRange(0.0f, 14.0f) },
+            0.0f, 1.25f, randRange(-0.07f, 0.07f)
+        });
+        if (floatingKeycaps.size() > 16) {
+            floatingKeycaps.erase(floatingKeycaps.begin(), floatingKeycaps.begin() + (floatingKeycaps.size() - 16));
+        }
+    }
+};

@@ -43,7 +43,7 @@
    - 共享实现：`shared/UpdateVerify.hpp`（Windows / Linux），测试：`tests/update-verify/update_verify_test.cpp`。
 
 6. **【红线 · 提交前校验】**
-   - macOS 本地/CI 提交前必须通过：`bash scripts/check-rig.sh`、`bash scripts/check-skins.sh`、`bash scripts/check-eye-closure.sh`、`tests/skin-format/parse_test.cpp`、`tests/update-verify/update_verify_test.cpp`、`./build.sh`。
+   - macOS 本地/CI 提交前必须通过：`bash scripts/check-rig.sh`、`bash scripts/check-skins.sh`、`bash scripts/check-eye-closure.sh`、`tests/skin-format/parse_test.cpp`、`tests/update-verify/update_verify_test.cpp`、`./build.sh`（需要 `cmake`）；改动耳机/音乐检测时另需 `scripts/gen-music-players.py --check` 与 `tests/music-players/music_players_test.cpp`。
    - 皮肤工坊提交前必须通过：`node scripts/validate-community.mjs`。
 
 ---
@@ -53,6 +53,7 @@
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
 | **P2** | 已实现，待实机验证 | **密码框闭眼**：系统识别出密码框获得焦点时闭眼，并暂停按键动画、键帽提示和按键音效。 | macOS / Windows / Linux | 使用 Secure Event Input / 辅助功能、UI Automation 或 AT-SPI 的焦点元数据。 |
+| **P1** | 🟢 已修复（分支 `fix/music-detection-now-playing`，待发版；三端 CI 已通过，Windows / Linux 待实机验证） | **打开 GarageBand / Logic 即戴耳机；v1.7.1 起浏览器播放不再戴耳机**：根因是「输出流已打开」≠「正在播放」（DAW 空闲也常开音频引擎），v1.7.1 又用白名单把浏览器排除。现三端统一改为以系统「正在播放」为主信号：macOS 读取 Now Playing（内置 `third_party/mediaremote-adapter`）、Windows 读取 SMTC 并要求会话峰值 > 0、Linux 接受任意 MPRIS `Playing` 播放器；白名单降为兜底并收敛到 `shared/music-players.json` 单一来源。 | macOS / Windows / Linux | 设计与实测：[music-detection-design.md](music-detection-design.md)；后续：DAW 前台时的「作曲」状态（新功能，未开始） |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
 | **P2** |  🟡 三端代码已同步并完成 Windows 逐边出图验收，**待 macOS / Linux 实机复测**  | **拖到屏幕外沿扒住边缘只露眼睛**：上下边缘松手后整只猫挂在屏幕外，**只有眼睛那一带和两只前爪露在屏内**（眼睛在边缘上方、爪子搭在边缘线上被切掉一半＝钩住），**耳朵、下巴、身体、桌面全部藏在边缘后**；鼠标靠近时靠**同一对前腿撑起身子探出一截**（这时才看到整个头和一点胸口），移开再缩回去，**整只猫不会滑出来、桌面不会跟着抬头**。左右边缘与上下**完全同构**：整只猫绕头转 90° 挂在竖边上（左 +90°、右 -90°），顶边绕头**倒挂 180°**，左右与底边保持正立、**不再歪头**。贴边是**吸附状态**：松手后停在边缘不动，必须把猫拖回屏内超过约 46px 才解锁；对边角只锁一条边，不会来回闪。贴边后不再跟着敲键、甩鼠标、生气、眩晕、躺下或团身；眼睛仍看光标，耳机留在头上，点击判定与遮罩同步。设置 → 互动可关闭，默认开启。编辑、绿幕和换肤过程中不贴边。 | macOS / Windows / Linux | 计算在 `shared/EdgePeek.hpp`（macOS 副本 `Sources/EdgePeek.swift`，同一套数字），测试 `tests/edge-peek/edge_peek_test.cpp`（通过）。实现要点：① 停靠距离 `kLedgeReach = 8px`：头心离边缘只有 8px，眼睛（头心上方 2px）刚好在边缘上方；可见区的上沿取 `clipBottom × 0.6`（约眼睛上方一线），所以**耳朵与下巴都在遮罩外**。② 可见区 = **（眼睛扁椭圆 ∪ 两只爪子圆盘）∩ 屏幕边缘半平面**：Windows 对完成的 DIB 做 alpha 遮罩（GDI+ clip 挡不住键盘跑马灯的 PathGradientBrush），Linux 离屏 surface + cairo 裁剪，macOS CG 裁剪。③ 爪子横向 `kPawOffset = 46px`，画在**边缘线上**（不再用坐姿的爪位），被边缘切掉一半、读作“手指扣住边沿”；扒边时**直接复用角色自己的前腿**（`drawFrontPaws` 把 `lPos/rPos` 按 `edgePeekPaws` 弹簧插值到边缘线上的落点），扇面那一遍跳过、在头部之后 `overlay` 重绘一次，两对腿互斥。④ 鼠标揭示是**内容抬升**：`revealLift = reveal × kRevealTravel(46px)` 只作用于 `seatY / headCenter`，窗口、遮罩边界与桌面道具都不动，所以爪子始终扣在边缘线上；`kRevealOpen = 0.62` 把眼睛扁椭圆打开到整个头 + 一点胸口，身体与桌面仍在线下。⑤ 锁存：触边 10px 上锁，**从停靠位再拖回 46px 才解锁**（`parkedPen`），否则吸附后下一帧就会掉下来。⑥ 弹簧：peek 70/16、hang 150/21（倒挂/侧转不拖沓）、reveal 110/20、paws 190 推出 / 260 收回。⑦ `hitTest` 用与渲染完全相同的 `peekMask` + `maskContains`（含爪子圆盘），露出来的部分都能点、能拖。⑧ **停靠中打字不再抖动**：`triggerKeyDown` 在 `edgePeekHold` 时直接返回（不敲爪、不点头、不甩耳），`recentLeftKey_/recentRightKey_` 的 0.14s tap-hold 记忆在停靠时清空，`headOffsetY.target` 停靠时锁死 0——停靠时姿态采样（`poseOf`）必须恒定，否则每帧都会把窗口推着走。实测停靠中连续打字 240 帧：`bodyShiftX`/`headOffsetY` 由修复前的 0～4.87px、0～3.58px 变为恒 0，窗口零位移。另修复 macOS `CatRenderer.hitTest` 变量先用后声明、MinGW `build.bat` 缺 `-lhid`、`build.bat` 里 `echo ==^>` 被 cmd 解析成重定向生成 `Building` / `Built` 垃圾文件，以及 `%ERRORLEVEL%` 在括号块内被提前展开导致**编译失败仍打印 Built successfully**（改用 `if errorlevel 1`）。验收：Windows 用文件驱动调试钩子逐边导出完成帧（底 / 顶 / 左 / 右 × 停靠 / 全揭示）核对观感：停靠态只剩眼睛与两爪、揭示态才露出整个头；钩子已在提交前移除。`tests/edge-peek`、`tests/skin-format`、`tests/update-verify`、`tests/key-sound` 与 Windows 构建均通过。 |
 | **P1** | 🟢 已纳入 v1.7.0（待 Windows 实机复测） | **Windows 单次按键重复键帽（#75）**：按设备和来源隔离持键，关联跨源手势，释放后 Async 防重触发，清理拔除设备。 | Windows | PR [#88](https://github.com/chanke17/KuroCat/pull/88)；macOS C++17 回归、项目检查及构建、MinGW 编译通过；Windows 11 26H2 实机验证待完成 |
@@ -93,5 +94,14 @@
 ## 三、历史版本更新与 Bug 修复全量记录
 
 ### 未发布
+### 未发布（分支 `fix/music-detection-now-playing`）
+
+- **耳机检测改为系统「正在播放」信号（三端）**：修复打开 GarageBand / Logic（空闲时也常开音频引擎）即戴耳机，以及 v1.7.1 起浏览器（YouTube / B 站）播放不再戴耳机的问题。macOS 27.2 实测：Apple Music、Safari、Chrome 均登记 Now Playing，GarageBand 空闲与播放时都不登记。
+  - **macOS**：新增 `Sources/NowPlayingMonitor.swift`，通过内置 `third_party/mediaremote-adapter`（BSD-3，`/usr/bin/perl` 加载框架，15.4+ 可用，无权限弹窗）读取 Now Playing；启动时先自检，之后常驻一个 `stream --no-diff` 进程（退出后 2→60 秒退避重启）。`playing == true` 且 `playbackRate > 0`、且不是 KuroCat 自身时视为播放。与 Windows 一样每次轮询同时检查原白名单：Now Playing 一次只显示一个 App（暂停的 Safari 视频可能盖住正在播放的 Spotify），且首次自检、`stream` 重启、自检失败期间不可用；失败均会退避重试（自检失败最长 10 分钟）。`build.sh` 用 cmake 编译该框架并打包至 `Contents/Frameworks`，签名改为先签内嵌代码再签 App（不再 `--deep --identifier`），指定要求不变。
+  - **Windows**：新增 `windows/src/Smtc.cpp`（原生 WinRT ABI，运行时加载 `combase.dll`，Win7/8 仍可启动）。非系统、非自身且峰值 > 0 的音频会话，在 SMTC 报告有应用 Playing 或其进程在白名单内时视为播放。MinGW 构建无 SMTC，仅用白名单。
+  - **Linux**：任意 MPRIS 播放器（含 Chromium / Firefox）`PlaybackStatus == "Playing"` 即可，删除 Linux 白名单，保留排除自身 PID。
+  - **白名单单一来源**：`shared/music-players.json` → `scripts/gen-music-players.py` 写入 `shared/MusicPlayers.hpp` 与 `Sources/AppDelegate.swift` 的标记块，`gen-music-players.py --check`（CI）校验是否过期；每个播放器只保留一个有出处的标识（macOS 以 Info.plist 或 Homebrew cask 为准），删除猜测的变体。
+
+### `v1.7.1`（2026-12-02）
 
 - **密码框闭眼**：密码框获得焦点时闭眼，并暂停按键动画、提示和音效。
