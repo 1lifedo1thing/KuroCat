@@ -2676,6 +2676,7 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
 
     addAction(app.isVisible ? tr("隐藏桌宠", "Hide Pet", "Скрыть питомца") : tr("显示桌宠", "Show Pet", "Показать питомца"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         g_app->isVisible = !g_app->isVisible;
+        if (!g_app->isVisible) g_app->keySound.silencePurr();
         g_app->hiddenByFullscreen = false;
         if (g_app->isVisible) gtk_widget_show(g_app->window);
         else gtk_widget_hide(g_app->window);
@@ -3505,6 +3506,7 @@ static void updateGamepad(LinuxApp& app,double now,float dt,bool supportsGamepad
 static gboolean onFrameTick(gpointer) {
     if (!g_app) return G_SOURCE_REMOVE;
     if (!g_app->isVisible) {
+        g_app->keySound.silencePurr();
         guint want = desiredFrameIntervalMs(*g_app);
         if (want != g_frameIntervalMs) { scheduleFrames(want); return G_SOURCE_REMOVE; }
         return G_SOURCE_CONTINUE;
@@ -3518,6 +3520,7 @@ static gboolean onFrameTick(gpointer) {
             bool fs = isOtherWindowFullscreen(*g_app);
             if (fs && !g_app->hiddenByFullscreen) {
                 g_app->hiddenByFullscreen = true;
+                g_app->keySound.silencePurr();
                 gtk_widget_hide(g_app->window);
             } else if (!fs && g_app->hiddenByFullscreen) {
                 g_app->hiddenByFullscreen = false;
@@ -3540,6 +3543,7 @@ static gboolean onFrameTick(gpointer) {
         g_app->physics.isMusicPlaying = g_app->settings.autoHeadphonesOnMusic ? g_musicPlayingCached.load() : false;
     }
     if (g_app->hiddenByFullscreen) {
+        g_app->keySound.silencePurr();
         guint want = desiredFrameIntervalMs(*g_app);
         if (want != g_frameIntervalMs) { scheduleFrames(want); return G_SOURCE_REMOVE; }
         return G_SOURCE_CONTINUE;
@@ -3603,11 +3607,14 @@ static gboolean onFrameTick(gpointer) {
     // XQueryPointer uses root pixels; the GTK window geometry uses logical units.
     const int cursorScale = g_app->input.cursorUsesX11RootPixels()
         ? gtk_widget_get_scale_factor(g_app->window) : 1;
-    const int winX = g_app->winX * cursorScale, winY = g_app->winY * cursorScale;
+    const bool obsHidden = g_app->settings.obsCaptureMode > 0 && g_app->settings.obsHideDesktop;
+    const int logicalX = obsHidden ? (g_app->hasSavedObsPos ? g_app->savedObsPosX : g_app->settings.posX) : g_app->winX;
+    const int logicalY = obsHidden ? (g_app->hasSavedObsPos ? g_app->savedObsPosY : g_app->settings.posY) : g_app->winY;
+    const int winX = logicalX * cursorScale, winY = logicalY * cursorScale;
     const int winW = g_app->winW * cursorScale, winH = g_app->winH * cursorScale;
 
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
-    if (g_app->input.hasExactCursorPosition() &&
+    if (!obsHidden && g_app->input.hasExactCursorPosition() &&
         !g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
         Pt cur = g_app->input.lastCursorPos;
         if (cur.x >= winX && cur.x <= winX + winW && cur.y >= winY && cur.y <= winY + winH) {
@@ -3640,7 +3647,7 @@ static gboolean onFrameTick(gpointer) {
             g_app->hasLastHover = false;
             g_app->physics.updateTailHover(nullptr);
         }
-    } else if (!g_app->input.hasExactCursorPosition()) {
+    } else if (obsHidden || !g_app->input.hasExactCursorPosition()) {
         g_app->physics.updateTailHover(nullptr);
         g_app->hasLastHover = false;
     }
@@ -3789,6 +3796,7 @@ static gboolean onWakeSignal(gpointer) {
         updateInputShape(*g_app);
     }
     if (!g_app->isVisible) {
+        g_app->keySound.silencePurr();
         g_app->isVisible = true;
         gtk_widget_show(g_app->window);
     }

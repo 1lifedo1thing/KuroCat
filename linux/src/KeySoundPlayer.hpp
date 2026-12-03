@@ -58,6 +58,12 @@ public:
         if (target > 1e-4f && gain > 1e-5f) wakeAudio();
     }
 
+    void silencePurr() {
+        std::lock_guard<std::mutex> lock(cfgMutex_);
+        lastPurrTarget_ = 0.0f;
+        mixer_.setPurr(0.0f, purrGain_);
+    }
+
     void previewPurr() {
         float gain;
         {

@@ -312,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleScreenOrSystemSleep() {
+        KeySoundEngine.shared.silencePurr()
         screensAsleep = true
         overlayWindow.catView.physics.gamepad = GamepadPose()
         configureRenderTimer(for: .paused)
@@ -382,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.hiddenByFullscreen = fs
                     self.overlayWindow.alphaValue = fs ? 0.0 : 1.0
                     if fs {
+                        KeySoundEngine.shared.silencePurr()
                         self.overlayWindow.ignoresMouseEvents = true
                     } else {
                         self.lastFrameTime = CACurrentMediaTime()
@@ -671,11 +673,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func renderTick() {
         guard isPetVisible, !screensAsleep else {
+            KeySoundEngine.shared.silencePurr()
             configureRenderTimer(for: .paused)
             return
         }
         let now = CACurrentMediaTime()
         if updateFullscreenAutoHide(now: now) {
+            KeySoundEngine.shared.silencePurr()
             configureRenderTimer(for: .fullscreenHidden)
             return
         }
@@ -1239,6 +1243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
+        if !isPetVisible { KeySoundEngine.shared.silencePurr() }
         statusItem?.isVisible = true
         if isPetVisible {
             hiddenByFullscreen = false

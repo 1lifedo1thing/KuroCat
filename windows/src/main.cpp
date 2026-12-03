@@ -1319,6 +1319,7 @@ void assertTopmost(AppState& app) {
 
 void setPetVisible(AppState& app, bool visible, bool showHintBalloon = false) {
     app.isVisible = visible;
+    if (!visible) app.keySound.silencePurr();
     app.hiddenByFullscreen = false;
     if (app.hwnd && IsWindow(app.hwnd)) {
         ShowWindow(app.hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
@@ -1560,6 +1561,7 @@ void housekeeping(AppState& app) {
         if (fullscreenFg) {
             if (!app.hiddenByFullscreen) {
                 app.hiddenByFullscreen = true;
+                app.keySound.silencePurr();
                 ShowWindow(app.hwnd, SW_HIDE);
             }
         } else if (app.hiddenByFullscreen) {
@@ -6172,7 +6174,7 @@ static void applyEdgePeekMask(AppState& app, int w, int h) {
 }
 
 void tickAndRender(AppState& app) {
-    if (!app.isVisible || app.hiddenByFullscreen || !app.hwnd || IsIconic(app.hwnd)) return;
+    if (!app.isVisible || app.hiddenByFullscreen || !app.hwnd || IsIconic(app.hwnd)) { app.keySound.silencePurr(); return; }
 
     double now = nowSeconds();
     app.lastRenderTime = now;
@@ -6214,7 +6216,16 @@ void tickAndRender(AppState& app) {
             h = std::max(1, (int)(wr.bottom - wr.top));
         }
     }
-    app.physics.step(dt, wr, app.input, app.settings,
+    RECT gazeRect = wr;
+    if (app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop) {
+        int x = app.settings.posX, y = app.settings.posY;
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (x == -99999 || y == -99999 || x + w < vx + 40 || x > vx + vw - 40 || y + h < vy + 40 || y > vy + vh - 40)
+            computeDefaultOrigin(w, h, x, y);
+        gazeRect = {x, y, x + w, y + h};
+    }
+    app.physics.step(dt, gazeRect, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
@@ -6235,7 +6246,8 @@ void tickAndRender(AppState& app) {
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
     // Smart Click-Through + Petting Detection
-    if (!app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
+    if (!(app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop) &&
+        !app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
         POINT cur = {};
         GetCursorPos(&cur);
         if (PtInRect(&wr, cur)) {

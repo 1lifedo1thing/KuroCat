@@ -1,6 +1,6 @@
 // KeySoundPlayer.hpp — Windows audio output for the optional keyboard sounds.
 //
-// Uses the classic waveOut API (winmm, present on Windows 7+) with three 10 ms buffers.
+// Uses the classic waveOut API (winmm, present on Windows 7+) with six 10 ms stereo buffers.
 // The device is opened on the first sound and closed again after a short idle period,
 // so nothing holds the audio endpoint while the sounds are off or the user isn't typing.
 #pragma once
@@ -58,6 +58,12 @@ public:
         if (target > 1e-4f && gain > 1e-5f) wakeAudio();
     }
 
+    void silencePurr() {
+        std::lock_guard<std::mutex> lock(cfgMutex_);
+        lastPurrTarget_ = 0.0f;
+        mixer_.setPurr(0.0f, purrGain_);
+    }
+
     void previewPurr() {
         float gain;
         {
@@ -97,7 +103,7 @@ public:
 
 private:
     static constexpr int kChunk = 480;    // 10 ms at 48 kHz
-    static constexpr int kBuffers = 3;
+    static constexpr int kBuffers = 6;
 
     void wakeAudio() {
         {
@@ -136,7 +142,7 @@ private:
 
     void run() {
         HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        std::vector<int16_t> pcm(static_cast<size_t>(kChunk) * kBuffers);
+        std::vector<int16_t> pcm(static_cast<size_t>(kChunk) * kBuffers * 2);
         WAVEHDR hdr[kBuffers] = {};
         for (;;) {
             {
@@ -147,11 +153,11 @@ private:
             triggerPendingPreviewReleaseIfDue();
             WAVEFORMATEX fmt = {};
             fmt.wFormatTag = WAVE_FORMAT_PCM;
-            fmt.nChannels = 1;
+            fmt.nChannels = 2;
             fmt.nSamplesPerSec = keysound::kSampleRate;
             fmt.wBitsPerSample = 16;
-            fmt.nBlockAlign = 2;
-            fmt.nAvgBytesPerSec = keysound::kSampleRate * 2;
+            fmt.nBlockAlign = 4;
+            fmt.nAvgBytesPerSec = keysound::kSampleRate * 4;
             HWAVEOUT wo = nullptr;
             if (!done || waveOutOpen(&wo, WAVE_MAPPER, &fmt, reinterpret_cast<DWORD_PTR>(done), 0,
                                      CALLBACK_EVENT) != MMSYSERR_NOERROR) {
@@ -168,8 +174,8 @@ private:
             int preparedCount = 0;
             for (int i = 0; i < kBuffers; ++i) {
                 hdr[i] = {};
-                hdr[i].lpData = reinterpret_cast<LPSTR>(pcm.data() + static_cast<size_t>(i) * kChunk);
-                hdr[i].dwBufferLength = kChunk * sizeof(int16_t);
+                hdr[i].lpData = reinterpret_cast<LPSTR>(pcm.data() + static_cast<size_t>(i) * kChunk * 2);
+                hdr[i].dwBufferLength = kChunk * 2 * sizeof(int16_t);
                 if (waveOutPrepareHeader(wo, &hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
                     prepOk = false;
                     break;
@@ -177,6 +183,10 @@ private:
                 ++preparedCount;
                 hdr[i].dwFlags |= WHDR_DONE;  // all free to fill
             }
+            waveOutPause(wo); // Prefill the whole queue before starting playback.
+            bool primed = false;
+            int nextBuffer = 0;
+            std::vector<int16_t> mono(kChunk);
             // Stream while keys/purr sound, then keep the device ~1.5 s for the next burst.
             int silentChunks = 0;
             bool stopping = false;
@@ -184,10 +194,16 @@ private:
             while (!writeFailed && silentChunks < 150 && !stopping) {
                 triggerPendingPreviewReleaseIfDue();
                 bool wrote = false;
-                for (int i = 0; i < kBuffers; ++i) {
-                    if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
+                for (int n = 0; n < kBuffers; ++n) {
+                    const int i = nextBuffer;
+                    if (!(hdr[i].dwFlags & WHDR_DONE)) break;
+                    nextBuffer = (nextBuffer + 1) % kBuffers;
                     silentChunks = mixer_.idle() ? silentChunks + 1 : 0;
-                    mixer_.renderS16(pcm.data() + static_cast<size_t>(i) * kChunk, kChunk);
+                    mixer_.renderS16(mono.data(), kChunk);
+                    for (int j = 0; j < kChunk; ++j) {
+                        pcm[(i * kChunk + j) * 2] = mono[j];
+                        pcm[(i * kChunk + j) * 2 + 1] = mono[j];
+                    }
                     hdr[i].dwFlags &= ~WHDR_DONE;
                     if (waveOutWrite(wo, &hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
                         writeFailed = true;
@@ -195,7 +211,8 @@ private:
                     }
                     wrote = true;
                 }
-                if (!writeFailed && !wrote) WaitForSingleObject(done, 50);
+                if (!primed) { waveOutRestart(wo); primed = true; }
+                if (!writeFailed && !wrote) WaitForSingleObject(done, 5);
                 std::lock_guard<std::mutex> lock(threadMutex_);
                 stopping = stop_;
             }

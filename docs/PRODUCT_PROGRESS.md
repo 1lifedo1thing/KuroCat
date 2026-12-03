@@ -3,7 +3,7 @@
 > **所有 AI Agent 与开发者在修改代码、回退提交或发版前，必须先完整阅读本文档！**  
 > 每次完成功能改动、Bug 修复或版本发布后，必须同步更新本文档对应条目。
 
-最后更新：2026-12-02（当前最新线上版本：`v1.7.1`）
+最后更新：2026-12-03（当前最新线上版本：`v1.7.1`）
 
 ---
 
@@ -101,6 +101,13 @@
   - **Windows**：新增 `windows/src/Smtc.cpp`（原生 WinRT ABI，运行时加载 `combase.dll`，Win7/8 仍可启动）。非系统、非自身且峰值 > 0 的音频会话，在 SMTC 报告有应用 Playing 或其进程在白名单内时视为播放。MinGW 构建无 SMTC，仅用白名单。
   - **Linux**：任意 MPRIS 播放器（含 Chromium / Firefox）`PlaybackStatus == "Playing"` 即可，删除 Linux 白名单，保留排除自身 PID。
   - **白名单单一来源**：`shared/music-players.json` → `scripts/gen-music-players.py` 写入 `shared/MusicPlayers.hpp` 与 `Sources/AppDelegate.swift` 的标记块，`gen-music-players.py --check`（CI）校验是否过期；每个播放器只保留一个有出处的标识（macOS 以 Info.plist 或 Homebrew cask 为准），删除猜测的变体。
+### v1.7.1 后续修复（2026-12-03，未发布）
+
+- #96：三端隐藏与全屏隐藏显式清零呼噜目标；macOS 屏幕休眠同样淡出，音频启动失败后等待 1.5 秒重试。
+- #96：Linux 头部缓存移除缩放、倾斜维度，绘制时变换；转头点头按 1/16 量化，缓存最多 32 张。Flat 仍经过 projectHead3D，保留姿态维度以跟随花纹。
+- #89：Windows / Linux OBS 隐藏桌面时以原桌面位置计算视线，禁止逻辑位置的抚摸命中。macOS 仅改变窗口层级。
+- #99：Windows waveOut 使用 48 kHz 双声道、六个 10 ms 缓冲，启动预填充、按队列顺序回收和 5 ms 等待上限；保留合成器跨块状态。VoiceMeeter 原环境听感仍需实机确认。
+- 音效变体按每类按键避免连续重复，删除不可达分支与冗余钳制；CI 增加键盘状态测试，三语 README 补充麻将音与默认呼噜设置。
 
 ### `v1.7.1`（2026-12-02）
 

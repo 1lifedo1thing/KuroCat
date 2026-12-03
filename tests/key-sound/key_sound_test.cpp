@@ -181,6 +181,41 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Variants must not repeat for any press/release and key-width bank.
+    for (int kind = 0; kind < 4; ++kind) {
+        KeySoundBank bank;
+        bank.setProfile(Profile::Mahjong);
+        ClipPtr previous;
+        for (int i = 0; i < 1000; ++i) {
+            auto clip = bank.pick((kind & 1) == 0, (kind & 2) != 0);
+            CHECK(clip && clip != previous, "consecutive variant repeated");
+            previous = clip;
+        }
+    }
+    // Chunking must preserve exact oscillator/filter/PCM continuity.
+    {
+        KeySoundMixer whole, chunks;
+        whole.setPurr(0.58f, volumeGain(55));
+        chunks.setPurr(0.58f, volumeGain(55));
+        std::vector<int16_t> a(48000), b(48000);
+        whole.renderS16(a.data(), 48000);
+        for (int i = 0; i < 48000; i += 480) chunks.renderS16(b.data() + i, 480);
+        CHECK(a == b, "purr changes at chunk boundaries");
+        int peak = 0, jump = 0;
+        for (int i = 1; i < 48000; ++i) {
+            peak = std::max(peak, std::abs((int)a[i]));
+            jump = std::max(jump, std::abs((int)a[i] - a[i - 1]));
+        }
+        CHECK(peak > 10 && peak < 12000 && jump < 1000, "purr level or continuity invalid");
+        CHECK(purrTargetLevel(PurrMode::Ambient, 0, 0, 0, 0, 0, 0) > 0, "ambient baseline");
+        chunks.setPurr(0, volumeGain(55)); // Explicit suppression bypasses Ambient mood policy.
+        std::vector<int16_t> tail(48000);
+        chunks.renderS16(tail.data(), 48000);
+        CHECK(chunks.idle(), "suppressed ambient purr did not drain");
+        chunks.renderS16(tail.data(), 48000);
+        CHECK(std::all_of(tail.begin(), tail.end(), [](int16_t v) { return v == 0; }), "hidden purr still audible");
+    }
+
     if (failures) {
         std::printf("FAIL: %d key sound check(s) failed\n", failures);
         return 1;

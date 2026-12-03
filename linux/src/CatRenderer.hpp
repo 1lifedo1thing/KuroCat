@@ -61,7 +61,7 @@ public:
         }
         auto it = cache_.find(h);
         if (it != cache_.end()) return it->second;
-        if (cache_.size() >= 256) clear();
+        if (cache_.size() >= 32) clear();
         cairo_pattern_t* pat = cairo_pattern_create_linear(x0, y0, x1, y1);
         for (const auto& s : stops) {
             cairo_pattern_add_color_stop_rgba(pat, s.offset, s.r, s.g, s.b, s.a);
@@ -92,7 +92,7 @@ public:
         }
         auto it = cache_.find(h);
         if (it != cache_.end()) return it->second;
-        if (cache_.size() >= 256) clear();
+        if (cache_.size() >= 32) clear();
         cairo_pattern_t* pat = cairo_pattern_create_radial(cx0, cy0, r0, cx1, cy1, r1);
         for (const auto& s : stops) {
             cairo_pattern_add_color_stop_rgba(pat, s.offset, s.r, s.g, s.b, s.a);
@@ -133,7 +133,7 @@ public:
             it->second = surf;
             return;
         }
-        while (cache_.size() >= 256 && !fifo_.empty()) {
+        while (cache_.size() >= 32 && !fifo_.empty()) {
             uint64_t evictKey = fifo_.front();
             fifo_.erase(fifo_.begin());
             auto eit = cache_.find(evictKey);
@@ -2958,10 +2958,10 @@ private:
                     headPoseHash ^= v;
                     headPoseHash *= 1099511628211ULL;
                 };
-                mixPose((uint64_t)std::llround(yaw * 40.0));
-                mixPose((uint64_t)std::llround(pitch * 40.0));
-                mixPose((uint64_t)std::llround(hTilt * 40.0));
-                mixPose((uint64_t)std::llround(hs * 100.0));
+                const float bakeYaw = std::round(yaw * 16.0f) / 16.0f;
+                const float bakePitch = std::round(pitch * 16.0f) / 16.0f;
+                mixPose((uint64_t)std::llround(bakeYaw * 16.0));
+                mixPose((uint64_t)std::llround(bakePitch * 16.0));
                 mixPose(skin.headSurface == SkinHeadSurface::Dome ? 1ULL : 0ULL);
                 uint64_t headKey = detail::hashSkinPartKey(skin.id, 2, skin.marks.size() + skin.regions.size(), bakeScale, headPoseHash);
                 cairo_surface_t* headSurf = detail::BakedSurfaceCache::instance().find(headKey);
@@ -2973,12 +2973,12 @@ private:
                     cairo_scale(hcr, bakeScale, bakeScale);
                     cairo_translate(hcr, 120.0, 120.0);
                     auto localHeadMap = [&](const auto& p) -> Pt {
-                        Pt w = headMap(p);
-                        return { w.x - headCenter.x, w.y - headCenter.y };
+                        auto q = kurorig::headPoint(p.x, p.y, false, skin.headSurface == SkinHeadSurface::Dome, 1, bakeYaw, bakePitch, 0, 0, 0);
+                        return {q.x, q.y};
                     };
                     auto localSkullMap = [&](const auto& p) -> Pt {
-                        Pt w = skullMap(p);
-                        return { w.x - headCenter.x, w.y - headCenter.y };
+                        auto q = kurorig::headPoint(p.x, p.y, true, skin.headSurface == SkinHeadSurface::Dome, 1, bakeYaw, bakePitch, 0, 0, 0);
+                        return {q.x, q.y};
                     };
                     for (const SkinRegion& r : skin.regions) {
                         if (r.space == SkinSpace::Skull) drawRegion(hcr, r, localSkullMap);
@@ -2995,7 +2995,8 @@ private:
                 jawSide(cr, true, skin, headCenter, physics);
                 cairo_clip(cr);
                 cairo_translate(cr, headCenter.x, headCenter.y);
-                cairo_scale(cr, 1.0 / bakeScale, 1.0 / bakeScale);
+                cairo_rotate(cr, hTilt);
+                cairo_scale(cr, hs / bakeScale, hs / bakeScale);
                 cairo_set_source_surface(cr, headSurf, -hw * 0.5, -hh * 0.5);
                 cairo_paint(cr);
                 cairo_restore(cr);
