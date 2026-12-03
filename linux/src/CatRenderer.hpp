@@ -1,9 +1,14 @@
 #pragma once
 #include <cairo.h>
+#include <pango/pangocairo.h>
 #include <cmath>
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <map>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <initializer_list>
 #include <cstdint>
 #include "CatPhysics.hpp"
@@ -671,11 +676,7 @@ public:
                 cairo_translate(cr,p.x,p.y+6*(1-alpha));
                 const float pop = 0.82f+0.18f*alpha;
                 cairo_scale(cr,flipped ? -pop : pop,pop);
-                cairo_select_font_face(cr,"DejaVu Sans",CAIRO_FONT_SLANT_NORMAL,CAIRO_FONT_WEIGHT_BOLD);
-                cairo_set_font_size(cr,10);
-                cairo_text_extents_t extents{};
-                cairo_text_extents(cr,label,&extents);
-                const double w = std::max(21.0,extents.width+11);
+                const double w = std::max(21.0,measureLabel(cr,label,10,"DejaVu Sans").width+11);
                 auto box = [&](double y,unsigned rgb) {
                     const double x=-w/2,r=5,h=18;
                     cairo_new_sub_path(cr);
@@ -690,8 +691,7 @@ public:
                 box(-7,0xB5BBCA); box(-9,0xFFFEF8);
                 const unsigned rgb=k<4 ? kuropad::BadgeColors[pad.layout-1][k] : 0x292A35;
                 cairo_set_source_rgba(cr,((rgb>>16)&255)/255.0,((rgb>>8)&255)/255.0,(rgb&255)/255.0,alpha);
-                cairo_move_to(cr,-extents.width/2-extents.x_bearing,-extents.height/2-extents.y_bearing);
-                cairo_show_text(cr,label);
+                drawCenteredLabel(cr,label,10,"DejaVu Sans");
                 cairo_restore(cr);
             }
         }
@@ -900,17 +900,12 @@ public:
         } else {
             std::snprintf(buf, sizeof(buf), "%.0f%%", scale * 100.0f);
         }
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 9.5);
-        cairo_text_extents_t te = {};
-        cairo_text_extents(cr, buf, &te);
-        double pillW = std::max(44.0, te.width + 16.0);
+        double pillW = std::max(44.0, measureLabel(cr, buf, 9.5).width + 16.0);
         roundedRect(cr, 180.0 - pillW * 0.5, 290.0, pillW, 16.0, 6.0);
         cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 0.82);
         cairo_fill(cr);
         cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
-        cairo_move_to(cr, 180.0 - te.width * 0.5 - te.x_bearing, 298.0 - te.height * 0.5 - te.y_bearing);
-        cairo_show_text(cr, buf);
+        drawCenteredLabel(cr, buf, 9.5, "Sans", 180.0, 298.0);
         cairo_restore(cr);
     }
 
@@ -1631,6 +1626,82 @@ private:
         }
     }
 
+    // Bold labels centred by their ink box. ASCII keeps Cairo's toy font; anything else goes through
+    // Pango, which falls back to other installed fonts for symbols (⇧ ⇄ ✕ △) and localized text
+    // (左键, ЛКМ) the family lacks.
+    struct LabelInk { double x, y, width, height; };  // ink box relative to the text origin
+
+    static LabelInk measureLabel(cairo_t* cr, const std::string& label, double size, const char* family = "Sans") {
+        if (g_str_is_ascii(label.c_str())) {
+            cairo_select_font_face(cr, family, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, size);
+            cairo_text_extents_t ink;
+            cairo_text_extents(cr, label.c_str(), &ink);
+            return {ink.x_bearing, ink.y_bearing, ink.width, ink.height};
+        }
+        return pangoLabel(label, size, family).ink;
+    }
+
+    static void drawCenteredLabel(cairo_t* cr, const std::string& label, double size, const char* family = "Sans",
+                                  double cx = 0.0, double cy = 0.0) {
+        const LabelInk ink = measureLabel(cr, label, size, family);
+        cairo_move_to(cr, cx - ink.width * 0.5 - ink.x, cy - ink.height * 0.5 - ink.y);
+        if (g_str_is_ascii(label.c_str())) {
+            cairo_show_text(cr, label.c_str());
+        } else {
+            pango_cairo_show_layout(cr, pangoLabel(label, size, family).layout);
+        }
+    }
+
+    // Layouts are shaped once against a fixed context and cached; Cairo applies the CTM when
+    // drawing. A context tied to the CTM would redo fontconfig matching whenever the scale or
+    // rotation changes (floating-keycap pop, keyboard swinging while dragged), several ms a label.
+    struct PangoLabel { PangoLayout* layout; LabelInk ink; };
+
+    static const PangoLabel& pangoLabel(const std::string& label, double size, const char* family) {
+        static std::map<std::tuple<std::string, std::string, double>, PangoLabel> cache;
+        auto key = std::make_tuple(std::string(family), label, size);
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            if (cache.size() >= 256) {
+                for (auto& entry : cache) g_object_unref(entry.second.layout);
+                cache.clear();
+            }
+            PangoLayout* layout = pango_layout_new(keyLabelPangoContext());
+            PangoFontDescription* font = pango_font_description_new();
+            pango_font_description_set_family(font, family);
+            pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD);
+            pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+            pango_layout_set_font_description(layout, font);
+            pango_font_description_free(font);
+            pango_layout_set_text(layout, label.c_str(), -1);
+
+            PangoRectangle ink;
+            pango_layout_get_extents(layout, &ink, nullptr);
+            const double unit = 1.0 / PANGO_SCALE;
+            it = cache.emplace(key, PangoLabel{layout, {ink.x * unit, ink.y * unit,
+                                                        ink.width * unit, ink.height * unit}}).first;
+        }
+        return it->second;
+    }
+
+    // Unhinted, unrounded metrics so cached extents stay valid at any scale the label is drawn at.
+    static PangoContext* keyLabelPangoContext() {
+        static PangoContext* context = [] {
+            PangoContext* c = pango_font_map_create_context(pango_cairo_font_map_get_default());
+            cairo_font_options_t* options = cairo_font_options_create();
+            cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_NONE);
+            cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+            pango_cairo_context_set_font_options(c, options);
+            cairo_font_options_destroy(options);
+#if PANGO_VERSION_CHECK(1, 44, 3)  // added in 1.44.3; release builds use Debian 10 (Pango 1.42)
+            pango_context_set_round_glyph_positions(c, FALSE);
+#endif
+            return c;
+        }();
+        return context;
+    }
+
     // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
     // Insets of the keycap top face inside its footprint, in keyboard quad units (su / sv).
     struct KeycapInset { float side, top, bottom; };
@@ -1823,8 +1894,10 @@ private:
                     } else {
                         cairo_set_source_rgba(cr, 0.88, 0.90, 0.92, 0.82);
                     }
+                    // Count characters, not UTF-8 bytes, so ⇧ ⌫ ↑ get the single-glyph size like on macOS / Windows.
+                    const double legendSize = g_utf8_strlen(legend.c_str(), -1) <= 1 ? 5.2 : 3.8;
                     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-                    cairo_set_font_size(cr, legend.size() <= 1 ? 5.2 : 3.8);
+                    cairo_set_font_size(cr, legendSize);
                     cairo_text_extents_t ext;
                     cairo_text_extents(cr, legend.c_str(), &ext);
                     cairo_save(cr);
@@ -1844,9 +1917,12 @@ private:
                         cairo_line_to(cr, -3.2, 1.2);
                         cairo_line_to(cr, -1.1, 2.9);
                         cairo_stroke(cr);
-                    } else {
+                    } else if (g_str_is_ascii(legend.c_str())) {
+                        // Measured above, before the rotation: Cairo's toy-font extents depend on the CTM.
                         cairo_move_to(cr, -(ext.width * 0.5 + ext.x_bearing), -(ext.height * 0.5 + ext.y_bearing));
                         cairo_show_text(cr, legend.c_str());
+                    } else {
+                        drawCenteredLabel(cr, legend, legendSize);
                     }
                     cairo_restore(cr);
                 }
@@ -4441,8 +4517,6 @@ private:
     // MARK: - Floating Keycaps
 
     static void drawFloatingKeycaps(cairo_t* cr, const CatPhysics& physics, bool flipped = false) {
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-
         for (const auto& b : physics.floatingKeycaps) {
             float prog = b.age / b.lifetime;
             double scale = 1.0;
@@ -4478,7 +4552,7 @@ private:
             cairo_set_line_width(cr, 1.45);
             cairo_stroke(cr);
 
-            // Draw Enter (↵) and Space (␣) as crisp vector icons so Cairo toy-font fallback never clips/tofus
+            // Draw Enter (↵) and Space (␣) as crisp vector icons.
             if (b.label == "↵") {
                 cairo_set_source_rgba(cr, 0.12, 0.12, 0.14, alpha);
                 cairo_set_line_width(cr, 1.85);
@@ -4503,12 +4577,8 @@ private:
                 cairo_line_to(cr, 5.5, -0.5);
                 cairo_stroke(cr);
             } else {
-                cairo_set_font_size(cr, glyphLen <= 1 ? 11.5 : 9.8);
-                cairo_text_extents_t ext;
-                cairo_text_extents(cr, b.label.c_str(), &ext);
                 cairo_set_source_rgba(cr, 0.12, 0.12, 0.14, alpha);
-                cairo_move_to(cr, -(ext.width * 0.5 + ext.x_bearing), -(ext.height * 0.5 + ext.y_bearing));
-                cairo_show_text(cr, b.label.c_str());
+                drawCenteredLabel(cr, b.label, glyphLen <= 1 ? 11.5 : 9.8);
             }
 
             cairo_restore(cr);
