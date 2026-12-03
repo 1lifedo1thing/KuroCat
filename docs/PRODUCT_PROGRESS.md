@@ -52,6 +52,7 @@
 
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
+| **P1** | 🟢 已修复（待实机复测） | **跨不同 DPI 外接显示器拖拽时窗口弹回原屏**：Windows 拖拽小猫跨越不同 DPI 的外接显示器时，`WM_DPICHANGED` 调用 `applyWindowScaleAndPosition(*app, false, false)` 读取尚未保存的旧 `settings.posX/posY` 将窗口拉回原位置。现改为仅在 `obsCaptureMode == 2`（原生边框绿幕窗口）下基于当前画布位置 `catCanvasRect(hwnd)` 重算外框，桌面悬浮窗直接保留当前位置并重绘。 | Windows | macOS / Linux 无此问题 |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
 | **P1** | 🟢 已纳入 v1.7.0（待 Windows 实机复测） | **Windows 单次按键重复键帽（#75）**：按设备和来源隔离持键，关联跨源手势，释放后 Async 防重触发，清理拔除设备。 | Windows | PR [#88](https://github.com/chanke17/KuroCat/pull/88)；macOS C++17 回归、项目检查及构建、MinGW 编译通过；Windows 11 26H2 实机验证待完成 |
 | **P0** | ✅ **已发布（v1.7.0）** | **macOS 使用键盘改键工具（如 Karabiner-Elements）时运行 1–2 小时后卡死**：部分键盘被独占导致 `IOHIDManagerOpen` 报错，`tryStartHID()` 每 1.5 秒新建管理器并泄漏内核 HID 连接。现复用同一个管理器，仅权限被拒视为失败。 | macOS | PR [#87](https://github.com/chanke17/KuroCat/pull/87)；Windows / Linux 无同类问题 |

@@ -5081,8 +5081,16 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_DPICHANGED:
             if (app && hwnd == app->hwnd) {
-                // Keep the configured physical canvas size; recompute only the native frame.
-                applyWindowScaleAndPosition(*app, false, false);
+                // Keep the current canvas origin and configured physical canvas size;
+                // only native-framed mode (obsCaptureMode == 2) needs its outer frame recomputed.
+                // Calling applyWindowScaleAndPosition() here would read the stale settings.posX/posY
+                // and snap the window back to the old monitor mid-drag.
+                if (app->settings.obsCaptureMode == 2) {
+                    RECT cur = catCanvasRect(hwnd);
+                    int newW = (int)std::round(CatPhysics::CanvasWidth * app->settings.scale);
+                    int newH = (int)std::round(CatPhysics::CanvasHeight * app->settings.scale);
+                    setCatClientBounds(*app, cur.left, cur.top, newW, newH, nullptr, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 app->forceRedraw = true;
             }
             return 0;
