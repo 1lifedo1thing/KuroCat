@@ -28,6 +28,7 @@
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
 #include "KeySoundPlayer.hpp"
+#include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
 
 #include <sys/stat.h>
@@ -78,6 +79,7 @@ struct LinuxApp {
     CatSettings settings;
     InputEngine input;
     KeySoundPlayer keySound;
+    PasswordFocus passwordFocus;
     CatPhysics physics;
     LinuxGamepadInput gamepadInput;
     GtkWidget* gamepadPrompt = nullptr;
@@ -3499,6 +3501,7 @@ static gboolean onFrameTick(gpointer) {
     int substeps = std::max(1, std::min(4, (int)std::ceil(dt / 0.034f)));
     const SkinSpec& curSkin = activeSkin(*g_app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
+    g_app->physics.setPasswordFieldFocused(g_app->passwordFocus.isPassword());
     const bool wasHoldingGamepad = g_app->physics.holdsGamepad();
     updateGamepad(*g_app,now,dt,curSkin.supportsGamepad());
     for (int i = 0; i < substeps; ++i) {
@@ -3525,6 +3528,7 @@ static gboolean onFrameTick(gpointer) {
         bool flipHorizontal = false, isEditMode = false, showKeyBadges = false, showMouseBadges = false;
         int obsCaptureMode = 0;
         bool isMusicPlaying = false;
+        bool passwordFieldFocused = false;
         size_t activeKeyCount = 0;
         uint64_t activeKeyHash = 0;
         bool lmb = false, rmb = false, omb = false;
@@ -3570,6 +3574,7 @@ static gboolean onFrameTick(gpointer) {
         || std::fabs(s_lastDrawn.cursorY - g_app->input.lastCursorPos.y) > 0.5f
         || !nearEq(s_lastDrawn.sleepiness, ph.sleepiness)
         || !nearEq(s_lastDrawn.breathOffset, ph.breathingOffset())
+        || s_lastDrawn.passwordFieldFocused != ph.passwordFieldFocused
         || !nearEq(s_lastDrawn.blinkProg, ph.blinkProgress())
         || !nearEq(s_lastDrawn.earTwitch, ph.earTwitch.value)
         || !nearEq(s_lastDrawn.hunt, ph.huntIntensity.value)
@@ -3601,6 +3606,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.cursorY = g_app->input.lastCursorPos.y;
         s_lastDrawn.sleepiness = ph.sleepiness;
         s_lastDrawn.breathOffset = ph.breathingOffset();
+        s_lastDrawn.passwordFieldFocused = ph.passwordFieldFocused;
         s_lastDrawn.blinkProg = ph.blinkProgress();
         s_lastDrawn.earTwitch = ph.earTwitch.value;
         s_lastDrawn.hunt = ph.huntIntensity.value;
@@ -3731,17 +3737,19 @@ int main(int argc, char** argv) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
+        if (app.passwordFocus.suppressKeyVisuals()) return;
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
         app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {
-        app.keySound.keyUp(isWideKeySound(k));
+        if (!app.passwordFocus.suppressKeyVisuals()) app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down) dismissEditBoxOnOutsideClick(app);
         app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle);
     };
+    app.passwordFocus.start();
     app.input.start();
 
     app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);

@@ -4,6 +4,8 @@ import CoreAudio
 import CryptoKit
 import Security
 import GameController
+import Carbon
+import ApplicationServices
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum RenderCadence {
@@ -130,14 +132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onKeyDown = { [weak self] key, nativeCode in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.updatePasswordFocus(now: CACurrentMediaTime())
+                guard !self.overlayWindow.catView.physics.passwordFieldFocused else {
+                    self.wakeToActive()
+                    return
+                }
                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
                 KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                 self.wakeToActive()
             }
         }
-        engine.onKeyUp = { key in
+        engine.onKeyUp = { [weak self] key in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.updatePasswordFocus(now: CACurrentMediaTime())
+                guard !self.overlayWindow.catView.physics.passwordFieldFocused else { return }
                 KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
             }
         }
@@ -152,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.wakeToActive()
             }
         }
+        AXUIElementSetMessagingTimeout(focusedElementQuery, 0.04)
         engine.start()
         NotificationCenter.default.addObserver(self, selector: #selector(gamepadConnectionChanged),
                                                name: .GCControllerDidConnect, object: nil)
@@ -654,6 +665,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private let focusedElementQuery = AXUIElementCreateSystemWide()
+    private var lastPasswordFocusCheck: CFTimeInterval = -.infinity
+
+    private func updatePasswordFocus(now: CFTimeInterval) {
+        let physics = overlayWindow.catView.physics
+        // Native secure fields can turn on Secure Event Input and withhold key events entirely.
+        if IsSecureEventInputEnabled() {
+            physics.passwordFieldFocused = true
+            lastPasswordFocusCheck = -.infinity
+            return
+        }
+        guard now - lastPasswordFocusCheck >= 0.15 else { return }
+        lastPasswordFocusCheck = now
+        var focused: CFTypeRef?
+        var subrole: CFTypeRef?
+        if AXIsProcessTrusted(),
+           AXUIElementCopyAttributeValue(focusedElementQuery, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            let element = unsafeDowncast(focused, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(element, 0.04)
+            AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        }
+        physics.passwordFieldFocused = (subrole as? String) == (kAXSecureTextFieldSubrole as String)
+    }
+
     private func renderTick() {
         guard isPetVisible, !screensAsleep else {
             configureRenderTimer(for: .paused)
@@ -665,6 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         pollMusicStateIfNeeded(now: now)
+        updatePasswordFocus(now: now)
 
         let dt = CGFloat(now - lastFrameTime)
         lastFrameTime = now
