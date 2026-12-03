@@ -403,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         "com.kugou.mac",
         "cn.kuwo.kuwomusic",
         "com.kuwo.mac",
+        "com.soda.music", // 汽水音乐.app and its .helper audio subprocesses
         "com.sodamusic.app",
         "com.luna.music",
         "com.bytedance.sodamusic",
