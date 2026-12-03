@@ -53,7 +53,7 @@
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
 | **P0** | 已修复，未发布 | Linux X11 属性查询捕获异步错误，避免 Wayland/XWayland 下 SIGTRAP（#111）。 | Linux | 待原环境复测 |
-| **P1** | 已修复，未发布 | XQueryPointer 无子窗口时仍接受变化的根坐标（#110）；Raw Input 应用注册表 Scancode Map 后与 Hook 关联（#112）。 | Linux / Windows | 已添加键盘回归，待原环境复测 |
+| **P1** | 已修复，未发布 | XQueryPointer 无子窗口时仍接受变化的根坐标（#110）；Async 回退按前台键盘布局解析主键区 VK，避免 Colemak 等布局出现重复键与提前释放（#112）。 | Linux / Windows | 已添加键盘回归，待原环境复测 |
 | **P2** | 已实现，待实机验证 | **密码框闭眼**：系统识别出密码框获得焦点时闭眼，并暂停按键动画、键帽提示和按键音效。 | macOS / Windows / Linux | 使用 Secure Event Input / 辅助功能、UI Automation 或 AT-SPI 的焦点元数据。 |
 | **P1** | 🟢 已修复（分支 `fix/music-detection-now-playing`，待发版；三端 CI 已通过，Windows / Linux 待实机验证） | **打开 GarageBand / Logic 即戴耳机；v1.7.1 起浏览器播放不再戴耳机**：根因是「输出流已打开」≠「正在播放」（DAW 空闲也常开音频引擎），v1.7.1 又用白名单把浏览器排除。现三端统一改为以系统「正在播放」为主信号：macOS 读取 Now Playing（内置 `third_party/mediaremote-adapter`）、Windows 读取 SMTC 并要求会话峰值 > 0、Linux 接受任意 MPRIS `Playing` 播放器；白名单降为兜底并收敛到 `shared/music-players.json` 单一来源。 | macOS / Windows / Linux | 设计与实测：[music-detection-design.md](music-detection-design.md)；后续：DAW 前台时的「作曲」状态（新功能，未开始） |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
@@ -97,9 +97,12 @@
 
 ### 未发布
 
+- Linux 贴边输入区域仅在量化姿态变化或手柄姿态变化时更新；退出贴边时恢复普通输入区域。
+- #112：保留 Windows 内核已应用的 Scancode Map，不在 Raw Input 重复映射；Async 回退按前台布局查询主键区 VK，修复重复键和持键提前释放。
+
 - 集成 PR #104、#106、#108、#107、#101、#103、#95 与 a17ed2a；保留各分支提交祖先。
 - 修复密码输入计数/KPM 泄露、辅助进程退出与 AT-SPI 回调生命周期、Windows 设置边框/行数/焦点、Linux Peek 输入区域和高 DPI 离屏绘制；统一 settled sample 与遮罩坐标。
-- 修复 #111 X11 属性查询异常导致崩溃、#110 Wayland 光标采样冻结、#112 注册表 Scancode Map 下 Raw/Hook 键位不一致；实体 Windows / Linux 环境待复测。
+- 修复 #111 X11 属性查询异常导致崩溃、#110 Wayland 光标采样冻结、#112 自定义键盘布局下 Async 回退 VK 与实体键位不一致；实体 Windows / Linux 环境待复测。
 
 - **耳机检测改为系统「正在播放」信号（三端）**：修复打开 GarageBand / Logic（空闲时也常开音频引擎）即戴耳机，以及 v1.7.1 起浏览器（YouTube / B 站）播放不再戴耳机的问题。macOS 27.2 实测：Apple Music、Safari、Chrome 均登记 Now Playing，GarageBand 空闲与播放时都不登记。
   - **macOS**：新增 `Sources/NowPlayingMonitor.swift`，通过内置 `third_party/mediaremote-adapter`（BSD-3，`/usr/bin/perl` 加载框架，15.4+ 可用，无权限弹窗）读取 Now Playing；启动时先自检，之后常驻一个 `stream --no-diff` 进程（退出后 2→60 秒退避重启）。`playing == true` 且 `playbackRate > 0`、且不是 KuroCat 自身时视为播放。与 Windows 一样每次轮询同时检查原白名单：Now Playing 一次只显示一个 App（暂停的 Safari 视频可能盖住正在播放的 Spotify），且首次自检、`stream` 重启、自检失败期间不可用；失败均会退避重试（自检失败最长 10 分钟）。`build.sh` 用 cmake 编译该框架并打包至 `Contents/Frameworks`，签名改为先签内嵌代码再签 App（不再 `--deep --identifier`），指定要求不变。

@@ -3704,7 +3704,24 @@ static gboolean onFrameTick(gpointer) {
                                    g_app->physics.scruffDizzyIntensity.value);
     g_app->physics.skinSwap.update(curSkin, dt, g_app->settings.skinSwapAnimation);
     const bool gamepadPoseChanged = wasHoldingGamepad != g_app->physics.holdsGamepad();
-    if (gamepadPoseChanged || g_app->physics.edgePeek.value > 0.001f) updateInputShape(*g_app);
+    // Include the inactive transition so leaving the edge restores the ordinary input region.
+    struct PeekShapeKey {
+        bool active; int edge, peek100, reveal100, hang100; bool flip; int rot10;
+        bool operator!=(const PeekShapeKey& o) const {
+            return active != o.active || edge != o.edge || peek100 != o.peek100
+                || reveal100 != o.reveal100 || hang100 != o.hang100 || flip != o.flip || rot10 != o.rot10;
+        }
+    };
+    const PeekShapeKey peekShapeKey{
+        g_app->physics.edgePeek.value > 0.01f, g_app->physics.edgePeekEdge,
+        (int)std::lround(g_app->physics.edgePeek.value * 100.0f),
+        (int)std::lround(g_app->physics.edgePeekReveal.value * 100.0f),
+        (int)std::lround(g_app->physics.edgePeekHang.value * 100.0f),
+        g_app->settings.flipHorizontal, (int)std::lround(g_app->settings.rotationDeg * 10.0f)
+    };
+    static PeekShapeKey lastPeekShapeKey = peekShapeKey;
+    if (gamepadPoseChanged || peekShapeKey != lastPeekShapeKey) updateInputShape(*g_app);
+    lastPeekShapeKey = peekShapeKey;
 
     // Idle dirty-check: skip gtk_widget_queue_draw when completely static to achieve 0fps idle redraw.
     struct RenderedPoseSnapshot {

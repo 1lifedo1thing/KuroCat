@@ -14,10 +14,17 @@ inline bool validPacket(unsigned scan, unsigned vk) {
 inline unsigned normalizeScan(unsigned scan, bool e0, bool e1) {
     return (scan & 0xff) | (e1 ? 0xe100 : e0 ? 0xe000 : 0);
 }
-// Registry Scancode Map entries encode destination in the low word, source in the high word.
-inline unsigned remapScan(unsigned scan, const std::vector<uint32_t>& entries) {
-    for (uint32_t entry : entries) if ((entry >> 16) == scan) return entry & 0xffff;
-    return scan;
+// Resolve only main-zone keys through the active layout; keep modifiers on their side-specific VK.
+template<class Key, class ScanToKey, class ScanToVk>
+unsigned asyncVirtualKey(Key key, unsigned fallback, ScanToKey scanToKey, ScanToVk scanToVk) {
+    for (unsigned scan = 0x01; scan <= 0x35; ++scan) {
+        if (scan == 0x1d || scan == 0x2a) continue; // left Control / Shift
+        if (scanToKey(scan) == key) {
+            const unsigned vk = scanToVk(scan);
+            return vk ? vk : fallback;
+        }
+    }
+    return fallback;
 }
 template<class Key> class KeyboardState {
     struct Hold { unsigned scan; bool owner; };
