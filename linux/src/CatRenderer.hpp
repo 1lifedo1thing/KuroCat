@@ -1894,8 +1894,10 @@ private:
                     } else {
                         cairo_set_source_rgba(cr, 0.88, 0.90, 0.92, 0.82);
                     }
+                    // Count characters, not UTF-8 bytes, so ⇧ ⌫ ↑ get the single-glyph size like on macOS / Windows.
+                    const double legendSize = g_utf8_strlen(legend.c_str(), -1) <= 1 ? 5.2 : 3.8;
                     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-                    cairo_set_font_size(cr, legend.size() <= 1 ? 5.2 : 3.8);
+                    cairo_set_font_size(cr, legendSize);
                     cairo_text_extents_t ext;
                     cairo_text_extents(cr, legend.c_str(), &ext);
                     cairo_save(cr);
@@ -1920,7 +1922,7 @@ private:
                         cairo_move_to(cr, -(ext.width * 0.5 + ext.x_bearing), -(ext.height * 0.5 + ext.y_bearing));
                         cairo_show_text(cr, legend.c_str());
                     } else {
-                        drawCenteredLabel(cr, legend, legend.size() <= 1 ? 5.2 : 3.8);
+                        drawCenteredLabel(cr, legend, legendSize);
                     }
                     cairo_restore(cr);
                 }
