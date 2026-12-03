@@ -196,8 +196,8 @@ inline Clip synthesize(Profile profile, bool down, bool wide, uint32_t seed) {
         break;
     case Profile::Mahjong: {  // hollow resonant PBT/POM marbly tile clack, near-zero broadband noise
         const float cavityShift = 1.0f + 0.04f * rng.bipolar();  // keeps primary near 750-810 Hz
-        const float mainHz = std::clamp(780.0f * cavityShift, 650.0f, 950.0f) * fScale;
-        const float warmHz = std::clamp(320.0f * cavityShift, 280.0f, 360.0f) * fScale;
+        const float mainHz = (780.0f * cavityShift) * fScale;
+        const float warmHz = (320.0f * cavityShift) * fScale;
         modes.push_back({0.000f, mainHz, 0.28f * relAmp, 0.012f * relTau, 0.00015f});
         modes.push_back({0.000f, warmHz, 0.18f * relAmp, 0.018f * relTau, 0.00015f});
         modes.push_back({0.000f, 1450.0f * fScale, 0.055f * relAmp, 0.004f * relTau, 0.00015f});
@@ -253,12 +253,16 @@ public:
         if (profile_ == Profile::Off) return nullptr;
         counter_ = counter_ * 1103515245u + 12345u;
         const int kind = (down ? 0 : 1) + (wide ? 2 : 0);
-        return clips_[kind * kVariants + static_cast<int>((counter_ >> 16) % kVariants)];
+        int variant = static_cast<int>((counter_ >> 16) % kVariants);
+        if (variant == lastVariants_[kind]) variant = (variant + 1) % kVariants;
+        lastVariants_[kind] = variant;
+        return clips_[kind * kVariants + variant];
     }
 
 private:
     Profile profile_ = Profile::Off;
     bool built_ = false;
+    std::array<int, 4> lastVariants_{{-1, -1, -1, -1}};
     uint32_t counter_ = 1;
     std::array<ClipPtr, 4 * kVariants> clips_{};
 };
@@ -287,9 +291,6 @@ public:
 
     bool renderAdd(float* out, int frames) {
         if (!isActive()) {
-            if (previewRemaining_ > 0) {
-                previewRemaining_ = std::max(0, previewRemaining_ - frames);
-            }
             return false;
         }
         constexpr float kPi = 3.14159265f;

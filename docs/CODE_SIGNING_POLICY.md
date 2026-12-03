@@ -8,7 +8,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 - `KuroCat-Windows-x64.exe` (and the same executable inside `KuroCat-Windows-x64.zip`) published on [GitHub Releases](https://github.com/chanke17/KuroCat/releases).
 - Every signed binary is built by the [`build.yml`](../.github/workflows/build.yml) GitHub Actions workflow from the tagged source in this repository. Binaries built anywhere else are never signed.
-- KuroCat does not ship third-party binaries. Its only external dependencies are Windows system libraries.
+- The Windows release does not bundle third-party executable or DLL files. Its only external dependencies are Windows system libraries.
 
 Releases published before signing was enabled are unsigned. Their SHA-256 digests are listed on each release page.
 
@@ -48,7 +48,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 - [GitHub Releases](https://github.com/chanke17/KuroCat/releases) 上发布的 `KuroCat-Windows-x64.exe`，以及 `KuroCat-Windows-x64.zip` 里的同一个程序。
 - 所有签名的程序都由本仓库的 [`build.yml`](../.github/workflows/build.yml) 工作流从打了 tag 的源码自动编译，其他途径编译的程序一律不签名。
-- KuroCat 不附带第三方二进制文件，只依赖 Windows 系统库。
+- Windows 发布物不捆绑第三方可执行文件或 DLL 文件，只依赖 Windows 系统库。
 
 启用签名之前发布的版本没有签名，可以用各版本发布页上列出的 SHA-256 校验。
 

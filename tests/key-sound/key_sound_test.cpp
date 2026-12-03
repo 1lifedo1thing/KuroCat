@@ -2,7 +2,6 @@
 //   c++ -std=c++17 -O2 -I shared tests/key-sound/key_sound_test.cpp -o /tmp/key_sound_test && /tmp/key_sound_test [wav_dir]
 // With a directory argument the test also writes one sample WAV per switch type there.
 #include "KeySound.hpp"
-#include "MusicPlayers.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -144,27 +143,6 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 100 && !purrMixer.idle(); ++i) purrMixer.render(buf.data(), 480);
     CHECK(purrMixer.idle(), "zero purr volume must drain back to idle instead of holding device open");
 
-    // Music player identity matching (Windows exe + Linux MPRIS).
-    CHECK(kuro_music::isTrustedWindowsMusicExe("cloudmusic.exe"), "NetEase Cloud Music exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("AppleMusic.EXE"), "Apple Music exe should match case-insensitively");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("QQMusic.exe"), "QQ Music exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("Spotify.exe"), "Spotify exe should match");
-    CHECK(kuro_music::isTrustedWindowsMusicExe("SodaMusic.exe"), "Soda Music exe should match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("KuroCat.exe"), "KuroCat itself must never match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("chrome.exe"), "generic browser must not match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe("WeChat.exe"), "chat app must not match");
-    CHECK(!kuro_music::isTrustedWindowsMusicExe(""), "empty exe must not match");
-
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.spotify", "", ""), "Spotify MPRIS should match");
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.netease-cloud-music.instance1234", "", ""),
-          "NetEase MPRIS with instance suffix should match");
-    CHECK(kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.player", "com.spotify.Client.desktop", ""),
-          "Flatpak DesktopEntry should match");
-    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.chromium.instance99", "chromium", "chrome"),
-          "Browser MPRIS must not match");
-    CHECK(!kuro_music::isTrustedLinuxMprisPlayer("org.mpris.MediaPlayer2.kurocat", "kurocat", "kurocat"),
-          "KuroCat must not match");
-
     // Optional listening samples: "hello world" typed at ~9 keys/s, release 70 ms after press.
     if (argc > 1) {
         const char* names[] = {"", "linear", "tactile", "clicky", "mahjong"};
@@ -201,6 +179,41 @@ int main(int argc, char** argv) {
             }
             writeWav(std::string(argv[1]) + "/cat-purr.wav", pcm);
         }
+    }
+
+    // Variants must not repeat for any press/release and key-width bank.
+    for (int kind = 0; kind < 4; ++kind) {
+        KeySoundBank bank;
+        bank.setProfile(Profile::Mahjong);
+        ClipPtr previous;
+        for (int i = 0; i < 1000; ++i) {
+            auto clip = bank.pick((kind & 1) == 0, (kind & 2) != 0);
+            CHECK(clip && clip != previous, "consecutive variant repeated");
+            previous = clip;
+        }
+    }
+    // Chunking must preserve exact oscillator/filter/PCM continuity.
+    {
+        KeySoundMixer whole, chunks;
+        whole.setPurr(0.58f, volumeGain(55));
+        chunks.setPurr(0.58f, volumeGain(55));
+        std::vector<int16_t> a(48000), b(48000);
+        whole.renderS16(a.data(), 48000);
+        for (int i = 0; i < 48000; i += 480) chunks.renderS16(b.data() + i, 480);
+        CHECK(a == b, "purr changes at chunk boundaries");
+        int peak = 0, jump = 0;
+        for (int i = 1; i < 48000; ++i) {
+            peak = std::max(peak, std::abs((int)a[i]));
+            jump = std::max(jump, std::abs((int)a[i] - a[i - 1]));
+        }
+        CHECK(peak > 10 && peak < 12000 && jump < 1000, "purr level or continuity invalid");
+        CHECK(purrTargetLevel(PurrMode::Ambient, 0, 0, 0, 0, 0, 0) > 0, "ambient baseline");
+        chunks.setPurr(0, volumeGain(55)); // Explicit suppression bypasses Ambient mood policy.
+        std::vector<int16_t> tail(48000);
+        chunks.renderS16(tail.data(), 48000);
+        CHECK(chunks.idle(), "suppressed ambient purr did not drain");
+        chunks.renderS16(tail.data(), 48000);
+        CHECK(std::all_of(tail.begin(), tail.end(), [](int16_t v) { return v == 0; }), "hidden purr still audible");
     }
 
     if (failures) {

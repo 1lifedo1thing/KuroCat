@@ -42,6 +42,7 @@ public:
     float rawDeltaAccumX = 0.0f;
     float rawDeltaAccumY = 0.0f;
 
+    std::function<bool()> suppressStats;
     int totalKeystrokesToday = 0;
     bool isRawInputRegistered = false;
     static constexpr UINT WM_HOOK_KEY_EVENT = WM_APP + 61;
@@ -369,6 +370,7 @@ public:
             const RAWKEYBOARD& kb = raw->data.keyboard;
             // Ignore synthetic overrun / pause prefix
             if (!wininput::validPacket(kb.MakeCode, kb.VKey)) return;
+            // kbdclass has already applied the registry Scancode Map to MakeCode.
             PhysicalKey key = mapRawInputKey(kb.MakeCode, kb.Flags, kb.VKey);
             if (key == PhysicalKey::None) return;
 
@@ -596,8 +598,14 @@ private:
             {VK_OEM_3, PhysicalKey::Grave}, {VK_DELETE, PhysicalKey::ForwardDelete}
         };
 
+        const HWND fg = GetForegroundWindow();
+        const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+        const HKL layout = GetKeyboardLayout(tid);
         for (const auto& e : kTable) {
-            bool down = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
+            const unsigned vk = wininput::asyncVirtualKey(e.key, static_cast<unsigned>(e.vk),
+                [](unsigned scan) { return mapRawInputKey(static_cast<USHORT>(scan), 0, 0); },
+                [layout](unsigned scan) { return MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout); });
+            bool down = (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0;
             bool was = keyboard_.active(e.key);
             keyboard_.poll(e.key, down, now);
             if (!was && keyboard_.active(e.key) && isTypingKey(e.key)) lastFallbackTypingTime_ = now;
@@ -640,8 +648,10 @@ private:
             pressedOrder.push_back(key);
             double now = nowSeconds();
             lastKeyActivityTime = now;
-            recentKeyTimes_.push_back(now);
-            totalKeystrokesToday++;
+            if (!suppressStats || !suppressStats()) {
+                recentKeyTimes_.push_back(now);
+                totalKeystrokesToday++;
+            }
             if (onKeyDown) onKeyDown(key, scanCode);
         } else if (!isNowActive && wasActive) {
             activeKeys.erase(key);

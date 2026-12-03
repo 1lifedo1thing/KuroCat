@@ -4,6 +4,8 @@ import CoreAudio
 import CryptoKit
 import Security
 import GameController
+import Carbon
+import ApplicationServices
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum RenderCadence {
@@ -51,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var musicLastPlayingSeen: CFTimeInterval = 0
     private var cachedMusicPlaying: Bool = false
     private let musicCheckQueue = DispatchQueue(label: "com.kurocat.musiccheck", qos: .utility)
+    /// Primary headphones signal: system Now Playing. The music-player list below is checked too
+    /// (see pollMusicStateIfNeeded).
+    private let nowPlaying = NowPlayingMonitor()
     private let musicNotifLock = NSLock()
     /// Passive player playback state observed from DistributedNotificationCenter (zero permissions):
     /// key = canonical lowercase bundle ID (e.g. "com.apple.music", "com.spotify.client").
@@ -84,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.2"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -127,17 +132,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Wire dual-layer InputEngine -> CatPhysics
         let engine = InputEngine.shared
+        engine.suppressStats = { [weak self] in self?.overlayWindow.catView.physics.passwordFieldFocused ?? false }
         engine.onKeyDown = { [weak self] key, nativeCode in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.updatePasswordFocus(now: CACurrentMediaTime())
+                guard !self.overlayWindow.catView.physics.passwordFieldFocused else {
+                    self.wakeToActive()
+                    return
+                }
                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
                 KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                 self.wakeToActive()
             }
         }
-        engine.onKeyUp = { key in
+        engine.onKeyUp = { [weak self] key in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.updatePasswordFocus(now: CACurrentMediaTime())
+                guard !self.overlayWindow.catView.physics.passwordFieldFocused else { return }
                 KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
             }
         }
@@ -152,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.wakeToActive()
             }
         }
+        AXUIElementSetMessagingTimeout(focusedElementQuery, 0.04)
         engine.start()
         NotificationCenter.default.addObserver(self, selector: #selector(gamepadConnectionChanged),
                                                name: .GCControllerDidConnect, object: nil)
@@ -193,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wsnc = NSWorkspace.shared.notificationCenter
         workspaceMusicObservers.forEach { wsnc.removeObserver($0) }
         workspaceMusicObservers.removeAll()
+        nowPlaying.stop()
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
         renderTimer?.invalidate()
@@ -297,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleScreenOrSystemSleep() {
+        KeySoundEngine.shared.silencePurr()
         screensAsleep = true
         overlayWindow.catView.physics.gamepad = GamepadPose()
         configureRenderTimer(for: .paused)
@@ -367,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.hiddenByFullscreen = fs
                     self.overlayWindow.alphaValue = fs ? 0.0 : 1.0
                     if fs {
+                        KeySoundEngine.shared.silencePurr()
                         self.overlayWindow.ignoresMouseEvents = true
                     } else {
                         self.lastFrameTime = CACurrentMediaTime()
@@ -378,68 +396,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return hiddenByFullscreen
     }
 
-    /// Dedicated music player bundle IDs on macOS (lowercase).
-    /// Generic browsers (Safari/Chrome/Edge/Firefox) and chat/meeting apps are intentionally excluded
-    /// so notifications, voice calls, and KuroCat's own key/purr sounds never trigger headphones.
-    private static let trustedMusicBundleIDs: [String] = [
-        // Apple Music / iTunes
-        "com.apple.music",
-        "com.apple.itunes",
-        // NetEase Cloud Music & popular clients
-        "com.netease.163music",
-        "com.netease.cloudmusic",
-        "io.github.qier222.yesplaymusic",
-        "com.yesplaymusic.app",
-        "com.imsyy.splayer",
-        "com.splayer.app",
-        // QQ Music
-        "com.tencent.qqmusicmac",
-        "com.tencent.qqmusic",
-        // Spotify
-        "com.spotify.client",
-        // KuGou / KuWo / Soda Music (汽水音乐)
-        "com.kugou.mac.music",
-        "com.kugou.kugoumusic",
-        "com.kugou.mac",
-        "cn.kuwo.kuwomusic",
-        "com.kuwo.mac",
-        "com.sodamusic.app",
-        "com.luna.music",
-        "com.bytedance.sodamusic",
-        "com.bytedance.qishuimusic",
-        // YouTube Music Desktop / Tidal / Deezer / Qobuz / Amazon Music
-        "com.github.th-ch.youtube-music",
-        "app.ytmdesktop.ytmdesktop",
-        "com.ytmdesktop.app",
-        "com.tidal.desktop",
-        "com.deezer.deezer-desktop",
-        "com.qobuz.qobuzdesktop",
-        "com.amazon.music",
-        // Open-source & local music players
-        "cn.toside.music.desktop",
-        "com.musicfree.desktop",
-        "com.listen1.desktop",
-        "sh.cider.cider",
-        "com.cidercollective.cider",
-        "com.foobar2000.mac",
-        "com.coppertino.vox",
-        "com.swinsian.swinsian",
-        "com.roon.roon",
-        "com.audirvana.audirvana-studio",
-        "com.audirvana.audirvana-origin",
-        "com.colliderli.iina",
-        "org.videolan.vlc",
-        "org.jeffvli.feishin",
-        "org.strawberrymusicplayer.strawberry",
-        "org.clementine-player.clementine",
+    /// Fallback music player bundle IDs, lowercase. Browsers are not listed: only Now Playing covers them.
+    /// Source: shared/music-players.json, written here by scripts/gen-music-players.py.
+    private static let fallbackMusicBundleIDs: [String] = [
+        // <music-players:generated>
+        // generated by scripts/gen-music-players.py from shared/music-players.json; edit that file, not this block
+        "com.apple.music",  // Apple Music
+        "com.spotify.client",  // Spotify
+        "com.netease.163music",  // NetEase Cloud Music
+        "com.tencent.qqmusicmac",  // QQ Music
+        "com.soda.music",  // Soda Music
+        "com.github.th-ch.youtube-music",  // YouTube Music (th-ch)
+        "com.tidal.desktop",  // TIDAL
+        "com.deezer.deezer-desktop",  // Deezer
+        "com.qobuz.qobuzdesktop",  // Qobuz
+        "com.amazon.music",  // Amazon Music
+        "cn.toside.music.desktop",  // LX Music
+        "com.electron.yesplaymusic",  // YesPlayMusic
+        "com.listen1.listen1",  // Listen1
+        "com.roon.roon",  // Roon
+        "com.foobar2000.mac",  // foobar2000
+        "org.clementine-player.clementine",  // Clementine
+        "com.coppertino.vox",  // VOX
+        "com.swinsian.swinsian",  // Swinsian
+        "com.colliderli.iina",  // IINA
+        "org.videolan.vlc",  // VLC
+        // </music-players:generated>
     ]
 
-    /// Returns the matching canonical trusted music bundle ID (allowing dot-boundary helper
-    /// subprocesses such as `com.spotify.client.helper`), or nil if not a trusted music player.
+    /// Returns the matching canonical fallback-list bundle ID (allowing dot-boundary helper
+    /// subprocesses such as `com.spotify.client.helper`), or nil if not on the list.
     private static func matchedMusicBundleID(_ rawBundleID: String) -> String? {
         let bid = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !bid.isEmpty else { return nil }
-        for entry in trustedMusicBundleIDs {
+        for entry in fallbackMusicBundleIDs {
             if bid == entry || bid.hasPrefix(entry + ".") {
                 return entry
             }
@@ -451,7 +441,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dnc = DistributedNotificationCenter.default()
         let mappings: [(name: String, bundleID: String)] = [
             ("com.apple.Music.playerInfo", "com.apple.music"),
-            ("com.apple.iTunes.playerInfo", "com.apple.itunes"),
             ("com.spotify.client.PlaybackStateChanged", "com.spotify.client"),
         ]
         for mapping in mappings {
@@ -504,12 +493,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return cleaned
     }
 
-    /// Detects whether a dedicated trusted music player is actively outputting audio.
+    /// Fallback check: is a player from the list actively outputting audio?
     /// - macOS 14.2+: CoreAudio Process Object API (`prs#` / `ppid` / `pbid` / `piro`) with zero
     ///   permission prompts, always excluding KuroCat itself and generic non-music apps.
     /// - macOS 11-14.1: Passive DistributedNotificationCenter state for supported players (Apple
     ///   Music / Spotify); never falls back to whole-device audio occupancy.
-    private static func isTrustedMusicAppPlaying(passiveStates: [String: Bool]) -> Bool {
+    private static func isFallbackMusicAppPlaying(passiveStates: [String: Bool]) -> Bool {
         // CoreAudio Process Object selectors (macOS 14.2+); written as explicit UInt32 fourCCs
         // so builds remain compatible with older macOS SDKs while probing safely at runtime.
         let selProcessList: AudioObjectPropertySelector = 0x70727323       // 'prs#'
@@ -600,7 +589,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // macOS 11-14.1 fallback: rely strictly on passive playback notifications from running players.
         let runningCheckMap: [(canonical: String, bundleID: String)] = [
             ("com.apple.music", "com.apple.Music"),
-            ("com.apple.itunes", "com.apple.iTunes"),
             ("com.spotify.client", "com.spotify.client"),
         ]
         for item in runningCheckMap {
@@ -614,6 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pollMusicStateIfNeeded(now: CFTimeInterval) {
         guard CatSettings.shared.autoHeadphonesOnMusic else {
+            nowPlaying.stop()
             if cachedMusicPlaying {
                 cachedMusicPlaying = false
                 musicAudioSustainedSince = 0
@@ -625,13 +614,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if now - lastMusicCheckTime < 0.9 { return }
         lastMusicCheckTime = now
 
+        nowPlaying.start()
         let passiveSnapshot = passiveStateSnapshot()
         musicCheckQueue.async { [weak self] in
             guard let self = self else { return }
-            let musicRunning = Self.isTrustedMusicAppPlaying(passiveStates: passiveSnapshot)
+            // The list is checked too, as on Windows: Now Playing shows one app at a time (a paused
+            // Safari video can hide a playing Spotify) and reads false while the adapter is starting,
+            // restarting or broken.
+            let mediaPlaying = self.nowPlaying.isPlaying
+                || Self.isFallbackMusicAppPlaying(passiveStates: passiveSnapshot)
             DispatchQueue.main.async {
                 let playing: Bool
-                if musicRunning {
+                if mediaPlaying {
                     if self.musicAudioSustainedSince == 0 {
                         self.musicAudioSustainedSince = now
                     }
@@ -653,17 +647,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private let focusedElementQuery = AXUIElementCreateSystemWide()
+    private var lastPasswordFocusCheck: CFTimeInterval = -.infinity
+
+    private func updatePasswordFocus(now: CFTimeInterval) {
+        let physics = overlayWindow.catView.physics
+        // Native secure fields can turn on Secure Event Input and withhold key events entirely.
+        if IsSecureEventInputEnabled() {
+            physics.passwordFieldFocused = true
+            lastPasswordFocusCheck = -.infinity
+            return
+        }
+        guard now - lastPasswordFocusCheck >= 0.15 else { return }
+        lastPasswordFocusCheck = now
+        var focused: CFTypeRef?
+        var subrole: CFTypeRef?
+        if AXIsProcessTrusted(),
+           AXUIElementCopyAttributeValue(focusedElementQuery, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            let element = unsafeDowncast(focused, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(element, 0.04)
+            AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        }
+        physics.passwordFieldFocused = (subrole as? String) == (kAXSecureTextFieldSubrole as String)
+    }
+
     private func renderTick() {
         guard isPetVisible, !screensAsleep else {
+            KeySoundEngine.shared.silencePurr()
             configureRenderTimer(for: .paused)
             return
         }
         let now = CACurrentMediaTime()
         if updateFullscreenAutoHide(now: now) {
+            KeySoundEngine.shared.silencePurr()
             configureRenderTimer(for: .fullscreenHidden)
             return
         }
         pollMusicStateIfNeeded(now: now)
+        updatePasswordFocus(now: now)
 
         let dt = CGFloat(now - lastFrameTime)
         lastFrameTime = now
@@ -674,6 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasHoldingGamepad = physics.holdsGamepad
         updateGamepad(physics: physics, dt: dt, supportsGamepad: skin.supportsGamepad)
         let input = InputEngine.shared
+        overlayWindow.catView.syncEdgePeek(proposedOrigin: nil)
         let windowFrame = overlayWindow.frame
         let physicsFrame = overlayWindow.physicsFrameInScreen
         let previousMouseMoveTime = input.lastMouseMoveTime
@@ -1221,6 +1244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
+        if !isPetVisible { KeySoundEngine.shared.silencePurr() }
         statusItem?.isVisible = true
         if isPetVisible {
             hiddenByFullscreen = false
@@ -1915,9 +1939,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
         let message = L(
-            "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或系统提示音误触发戴耳机；macOS / Windows / Linux 改为仅在网易云、Apple Music、QQ 音乐、Spotify、汽水音乐等专用音乐播放器实际播放时戴上耳机。\n\n• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少吵闹与沙沙白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n• 稳定性与显示修复：修复熟睡开跑马灯切皮肤跳过换肤动画、呼噜音量为 0 仍占声卡、音频引擎空闲定时释放失效、音乐通知缓存跨重启残留等细节问题。",
-            "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and notification dings no longer trigger headphones; macOS, Windows, and Linux now only equip headphones when a dedicated music player (Apple Music, Spotify, NetEase Cloud Music, QQ Music, etc.) is actively playing.\n\n• Refined Switch Sounds + New \"Mahjong\" Profile: Rebuilt Linear / Tactile / Clicky synthesis with damped cavity resonance and no harsh broadband hiss, distinctly separating Linear thock from woody Tactile, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n• Reliability & Rendering Fixes: Fixed skin-swap animation skipped under sleep+marquee, zero-volume purr holding the audio device, stale AVAudioEngine stop timers, and music state cache persistence across player restarts.",
-            "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и системные уведомления больше не включают наушники — они надеваются только при воспроизведении в музыкальных плеерах (Apple Music, Spotify, NetEase, QQ Music и др.).\n\n• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума и чётче различия) и добавлен профиль «Маджонг (гулкий клик)».\n\n• Исправления: анимация смены скина во сне, корректное освобождение аудиоустройства и сброс состояния плеера при перезапуске."
+            "• 屏幕贴边扒边：把小猫拖到屏幕四边外沿会自动扒住边缘、只露眼睛和双前爪，鼠标靠近会悄悄探头，拖回即可解锁（设置 → 互动可关闭）。\n\n• 密码框安全输入闭眼：输入密码时小猫自动闭眼，并暂停敲键动画、键帽气泡、按键音效与今日击键统计，保护隐私。\n\n• 系统「正在播放」耳机识别：macOS 改用 Now Playing（支持浏览器与汽水音乐、无权限弹窗），不再被 GarageBand / Logic 空闲音频引擎误触发戴耳机。\n\n• 体验与稳定性修复：隐藏或屏幕休眠时自动停呼噜、优化按键变体与音频引擎重试退避。",
+            "• Edge Peek: Drag the cat past any screen edge to cling with only its eyes and paws peeking out; hover near the edge to peek further and drag back to release (configurable in Settings → Interaction).\n\n• Password-Field Eye Closure: Automatically closes the cat's eyes and pauses typing animations, keycap bubbles, key sounds, and keystroke counters while a password field is focused.\n\n• System Now Playing Headphone Detection: Uses macOS Now Playing (works with browsers & Soda Music, no extra permissions) and stops DAWs like GarageBand/Logic from triggering headphones while idle.\n\n• Reliability & Audio Fixes: Stops purr when hidden or display sleeps, rotates key-sound variants without back-to-back repeats, and adds audio engine retry backoff.",
+            "• Выглядывание из-за края экрана: перетащите кота за любой край экрана, чтобы он цеплялся лапками и выглядывал глазами; при наведении он приподнимается (можно отключить в Настройки → Взаимодействие).\n\n• Закрытие глаз в полях пароля: при вводе пароля кот закрывает глаза и приостанавливает анимацию клавиш, подсказки, звук и подсчёт нажатий.\n\n• Наушники по системному Now Playing: работает с браузерами и Soda Music без лишних разрешений и не срабатывает на простаивающие DAW вроде GarageBand / Logic.\n\n• Исправления: отключение мурлыканья при скрытии и сне экрана, разнообразие вариантов звука клавиш и повторный запуск аудиодвижка с паузой."
         )
         presentNonModalUpdatePrompt(
             title: title,

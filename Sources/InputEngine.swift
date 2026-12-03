@@ -81,6 +81,7 @@ final class InputEngine {
     }
 
     // Stats
+    var suppressStats: (() -> Bool)?
     private(set) var totalKeystrokesToday: Int = 0
     private var recentKeyTimes: [CFTimeInterval] = []
     private var statsDayString: String = ""
@@ -982,8 +983,10 @@ final class InputEngine {
             let now = CACurrentMediaTime()
             lastKeyActivityTime = now
             keyDownTimes[key] = now
-            recentKeyTimes.append(now)
-            incrementTodayStats()
+            if suppressStats?() != true {
+                recentKeyTimes.append(now)
+                incrementTodayStats()
+            }
             pressedOrder.removeAll { $0 == key }
             pressedOrder.append(key)
             onKeyDown?(key, nativeCode)

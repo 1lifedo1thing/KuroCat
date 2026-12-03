@@ -54,6 +54,7 @@ public:
 
     Pt lastCursorPos = { 0.0f, 0.0f };
     Pt mouseVelocity = { 0.0f, 0.0f };
+    std::function<bool()> suppressStats;
     int totalKeystrokesToday = 0;
 
     std::atomic<bool> isXI2Active{false};
@@ -454,8 +455,10 @@ private:
             double now = nowSeconds();
             keyDownTime_[key] = now;
             lastKeyActivityTime = now;
-            recentKeyTimes_.push_back(now);
-            totalKeystrokesToday++;
+            if (!suppressStats || !suppressStats()) {
+                recentKeyTimes_.push_back(now);
+                totalKeystrokesToday++;
+            }
             if (onKeyDown) onKeyDown(key, keycode);
         } else if (wasActive && !isNowActive) {
             keyDownTime_.erase(key);
@@ -550,8 +553,8 @@ private:
                 unsigned int maskRet = 0;
                 if (XQueryPointer(dpy, root, &rRet, &cRet, &rx, &ry, &wx, &wy, &maskRet)) {
                     std::lock_guard<std::mutex> lk(mu_);
-                    if (waylandSession_ && cRet != 0 &&
-                        (!hasXCursor_ || cRet != xCursorWindow_ || rx != xCursorX_ || ry != xCursorY_)) {
+                    if (waylandSession_ &&
+                        (!hasXCursor_ || rx != xCursorX_ || ry != xCursorY_ || (cRet != 0 && cRet != xCursorWindow_))) {
                         newXCursor_ = true;
                         // The absolute sample already includes motion gathered before this point.
                         evdevRelX_ = evdevRelY_ = 0.0f;

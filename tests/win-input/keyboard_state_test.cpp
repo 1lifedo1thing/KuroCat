@@ -11,6 +11,24 @@ struct Test {
     }
 };
 int main() {
+    { // Colemak: physical E resolves to VK F, physical F to VK T.
+      auto scanToKey = [](unsigned scan) { return scan == 0x12 ? 1 : scan == 0x21 ? 2 : 0; };
+      auto layoutVk = [](unsigned scan) -> unsigned { return scan == 0x12 ? 70 : scan == 0x21 ? 84 : 0; };
+      const unsigned eVk = wininput::asyncVirtualKey(1, 69, scanToKey, layoutVk);
+      const unsigned fVk = wininput::asyncVirtualKey(2, 70, scanToKey, layoutVk);
+      assert(eVk == 70 && fVk == 84);
+      assert(wininput::asyncVirtualKey(1, 69, scanToKey, [](unsigned) { return 0u; }) == 69);
+      assert(wininput::asyncVirtualKey(3, 112, scanToKey, layoutVk) == 112);
+      Model m;
+      m.event(1, true, 1, true, 0x12, 69, 100, 1);
+      m.event(1, false, 0, true, 0x12, 69, 100, 1.01);
+      m.poll(1, eVk == 70, 1.3);
+      m.poll(2, fVk == 70, 1.3);
+      assert(m.active(1) && !m.active(2)); // no phantom F or premature E release
+      m.event(1, true, 1, false, 0x12, 69, 110, 1.31);
+      m.event(1, false, 0, false, 0x12, 69, 110, 1.32);
+      assert(!m.active(1));
+    }
     { Test t;
       t.e(false,true,100,1); t.e(false,false,110,1.01);
       t.e(true,true,100,1.1); t.e(true,false,110,1.11);
