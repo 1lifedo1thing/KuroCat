@@ -5,6 +5,9 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <map>
+#include <string>
+#include <utility>
 #include <initializer_list>
 #include <cstdint>
 #include "CatPhysics.hpp"
@@ -1644,18 +1647,50 @@ private:
         }
 
         // Pango can select a fallback font for symbols and localized labels missing from Sans.
-        PangoLayout* layout = pango_cairo_create_layout(cr);
-        PangoFontDescription* font = pango_font_description_from_string("Sans Bold");
-        pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
-        pango_layout_set_font_description(layout, font);
-        pango_font_description_free(font);
-        pango_layout_set_text(layout, label.c_str(), -1);
+        // Layouts are shaped once against a fixed context and cached; Cairo applies the CTM when
+        // drawing. A context tied to the CTM would redo fontconfig matching whenever the scale or
+        // rotation changes (floating-keycap pop, keyboard swinging while dragged), several ms a label.
+        struct CachedLabel { PangoLayout* layout; double dx, dy; };
+        static std::map<std::pair<std::string, double>, CachedLabel> cache;
+        auto key = std::make_pair(label, size);
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            if (cache.size() >= 256) {
+                for (auto& entry : cache) g_object_unref(entry.second.layout);
+                cache.clear();
+            }
+            PangoLayout* layout = pango_layout_new(keyLabelPangoContext());
+            PangoFontDescription* font = pango_font_description_from_string("Sans Bold");
+            pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+            pango_layout_set_font_description(layout, font);
+            pango_font_description_free(font);
+            pango_layout_set_text(layout, label.c_str(), -1);
 
-        PangoRectangle ink;
-        pango_layout_get_extents(layout, &ink, nullptr);
-        cairo_move_to(cr, -(ink.x + ink.width * 0.5) / PANGO_SCALE, -(ink.y + ink.height * 0.5) / PANGO_SCALE);
-        pango_cairo_show_layout(cr, layout);
-        g_object_unref(layout);
+            PangoRectangle ink;
+            pango_layout_get_extents(layout, &ink, nullptr);
+            it = cache.emplace(key, CachedLabel{layout,
+                                                -(ink.x + ink.width * 0.5) / PANGO_SCALE,
+                                                -(ink.y + ink.height * 0.5) / PANGO_SCALE}).first;
+        }
+        cairo_move_to(cr, it->second.dx, it->second.dy);
+        pango_cairo_show_layout(cr, it->second.layout);
+    }
+
+    // Unhinted, unrounded metrics so cached extents stay valid at any scale the label is drawn at.
+    static PangoContext* keyLabelPangoContext() {
+        static PangoContext* context = [] {
+            PangoContext* c = pango_font_map_create_context(pango_cairo_font_map_get_default());
+            cairo_font_options_t* options = cairo_font_options_create();
+            cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_NONE);
+            cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+            pango_cairo_context_set_font_options(c, options);
+            cairo_font_options_destroy(options);
+#if PANGO_VERSION_CHECK(1, 44, 3)  // added in 1.44.3; release builds use Debian 10 (Pango 1.42)
+            pango_context_set_round_glyph_positions(c, FALSE);
+#endif
+            return c;
+        }();
+        return context;
     }
 
     // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
