@@ -116,6 +116,58 @@ def faq_html(items):
     return "\n".join(out)
 
 
+def memorial_letter_html(paragraphs):
+    out = []
+    last = len(paragraphs) - 1
+    for i, para in enumerate(paragraphs):
+        cls = ' class="memorial-closing"' if i == last else ""
+        out.append(f"        <p{cls}>{para}</p>")
+    return "\n".join(out)
+
+
+def memorial_actions_html(d):
+    tr = d["memorial_tracker"]
+    out = [
+        f'        <a class="memorial-tracker" href="{html.escape(tr["url"])}" target="_blank" rel="noopener noreferrer">',
+        f'          <div class="memorial-tracker-main">',
+        f'            <span class="memorial-tracker-badge"><span class="memorial-live-dot" aria-hidden="true"></span>{html.escape(tr["badge"])}</span>',
+        f'            <strong class="memorial-tracker-title">{html.escape(tr["title"])}</strong>',
+        f'            <span class="memorial-tracker-desc">{html.escape(tr["desc"])}</span>',
+        f'          </div>',
+        f'          <span class="memorial-tracker-cta"><span>{html.escape(tr["cta"])}</span><svg class="i i-xs" aria-hidden="true"><use href="#i-out" /></svg></span>',
+        f'        </a>',
+        '        <ol class="memorial-steps">',
+    ]
+    for step in d["memorial_steps"]:
+        out.append('          <li class="memorial-step">')
+        out.append(
+            f'            <div class="memorial-step-head">'
+            f'<span class="memorial-step-tag">{html.escape(step["tag"])}</span>'
+            f'<h5>{html.escape(step["title"])}</h5>'
+            f'</div>'
+        )
+        if step.get("desc"):
+            out.append(f'            <p class="memorial-step-desc">{step["desc"]}</p>')
+        if step.get("links"):
+            out.append('            <div class="memorial-links">')
+            for link in step["links"]:
+                out.append(
+                    f'              <a class="memorial-link" href="{html.escape(link["url"])}" target="_blank" rel="noopener noreferrer">'
+                    f'<span class="memorial-link-copy">'
+                    f'<strong>{html.escape(link["title"])}</strong>'
+                    f'<small>{html.escape(link["desc"])}</small>'
+                    f'</span>'
+                    f'<svg class="i i-xs memorial-link-ico" aria-hidden="true"><use href="#i-out" /></svg>'
+                    f'</a>'
+                )
+            out.append('            </div>')
+        if step.get("warn"):
+            out.append(f'            <p class="memorial-warn">{html.escape(step["warn"])}</p>')
+        out.append('          </li>')
+    out.append('        </ol>')
+    return "\n".join(out)
+
+
 WORKSHOP_PLAZA = "https://workshop.kurocat.cc/#plaza"
 # Every string the pages set in the display face: headlines, pills, buttons, card titles of the
 # plugin market & download center and the footer headings. Body copy stays on the system stack.
@@ -326,8 +378,31 @@ def substitute(tpl_path, values, lang):
     return page
 
 
-def render(lang, rel):
-    d = json.loads((HERE / f"{lang}.json").read_text(encoding="utf-8"))
+def memorial_pane_html(pane_lang, d, is_active):
+    hidden = "" if is_active else " hidden"
+    html_lang = d["html_lang"]
+    letter = memorial_letter_html(d["memorial_paragraphs"])
+    actions = memorial_actions_html(d)
+    actions_title = html.escape(d["memorial_actions_title"])
+    actions_sub = html.escape(d["memorial_actions_sub"])
+    return (
+        f'        <div class="memorial-pane" data-memorial-pane="{pane_lang}" lang="{html_lang}"{hidden}>\n'
+        f'          <article class="memorial-letter">\n'
+        f'{letter}\n'
+        f'          </article>\n'
+        f'          <section class="memorial-actions" aria-labelledby="memorialActionsTitle-{pane_lang}">\n'
+        f'            <div class="memorial-actions-head">\n'
+        f'              <h4 id="memorialActionsTitle-{pane_lang}">{actions_title}</h4>\n'
+        f'              <p>{actions_sub}</p>\n'
+        f'            </div>\n'
+        f'{actions}\n'
+        f'          </section>\n'
+        f'        </div>'
+    )
+
+
+def render(lang, rel, all_langs):
+    d = all_langs[lang]
     v = release_values(rel)
     values = {**v, **{k: val for k, val in d.items() if isinstance(val, str)}}
     if lang == "zh":
@@ -337,6 +412,15 @@ def render(lang, rel):
                 continue
             values[k] = values[k].replace("，", "，<wbr>")
     values["@faq_html"] = faq_html(d["faq"])
+    values["memorial_default_lang"] = lang
+    values["memorial_title_zh"] = html.escape(all_langs["zh"]["memorial_title"])
+    values["memorial_title_en"] = html.escape(all_langs["en"]["memorial_title"])
+    values["memorial_zh_pressed"] = "true" if lang == "zh" else "false"
+    values["memorial_en_pressed"] = "true" if lang == "en" else "false"
+    values["@memorial_panes_html"] = "\n".join(
+        memorial_pane_html(p_lang, all_langs[p_lang], p_lang == lang)
+        for p_lang in ("zh", "en")
+    )
     values["@font_preload_extra"] = (
         f'\n  <link rel="preload" href="{d["base"]}assets/fonts/zcool-kuaile-subset.woff2" as="font" type="font/woff2" crossorigin />'
         if lang == "zh" else ""
@@ -366,7 +450,11 @@ def render(lang, rel):
 
 if __name__ == "__main__":
     rel = json.loads((HERE / "release.json").read_text(encoding="utf-8"))
+    all_langs = {
+        lang: json.loads((HERE / f"{lang}.json").read_text(encoding="utf-8"))
+        for lang in ("zh", "en")
+    }
     subset_display_font()
     write_download_manifest(rel)
     for lang in ("zh", "en"):
-        render(lang, rel)
+        render(lang, rel, all_langs)

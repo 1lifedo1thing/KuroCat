@@ -121,6 +121,63 @@
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
   }
 
+  /* ---------- Top memorial airplane banner & dialog ---------- */
+  var memorialDlg = $('#memorialDialog');
+  var memorialBody = $('#memorialBody');
+  var memorialTitle = $('#memorialTitle');
+  function setMemorialLang(lang) {
+    if (!memorialDlg) return;
+    var next = lang === 'en' ? 'en' : 'zh';
+    $$('[data-memorial-set-lang]', memorialDlg).forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-memorial-set-lang') === next ? 'true' : 'false');
+    });
+    $$('[data-memorial-pane]', memorialDlg).forEach(function (pane) {
+      pane.hidden = pane.getAttribute('data-memorial-pane') !== next;
+    });
+    if (memorialTitle) {
+      var titleText = memorialTitle.getAttribute('data-title-' + next);
+      if (titleText) memorialTitle.textContent = titleText;
+    }
+  }
+  function openMemorial() {
+    if (!memorialDlg) return;
+    setMemorialLang(memorialDlg.getAttribute('data-default-lang') || (isZh ? 'zh' : 'en'));
+    if (memorialBody) memorialBody.scrollTop = 0;
+    if (typeof memorialDlg.showModal === 'function') {
+      if (!memorialDlg.open) memorialDlg.showModal();
+    } else {
+      memorialDlg.setAttribute('open', '');
+    }
+  }
+  function closeMemorial() {
+    if (!memorialDlg) return;
+    if (typeof memorialDlg.close === 'function') memorialDlg.close();
+    else memorialDlg.removeAttribute('open');
+  }
+  $$('[data-open-memorial]').forEach(function (button) {
+    button.addEventListener('click', openMemorial);
+  });
+  if (memorialDlg) {
+    var closeMemorialBtn = $('#closeMemorialBtn');
+    if (closeMemorialBtn) closeMemorialBtn.addEventListener('click', closeMemorial);
+    $$('[data-memorial-set-lang]', memorialDlg).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setMemorialLang(btn.getAttribute('data-memorial-set-lang'));
+      });
+    });
+    memorialDlg.addEventListener('click', function (e) {
+      if (e.target === memorialDlg) closeMemorial();
+    });
+  }
+  var dismissSkyBtn = $('#dismissSkyBar');
+  if (dismissSkyBtn) {
+    dismissSkyBtn.addEventListener('click', function () {
+      root.classList.add('sky-dismissed');
+      try { sessionStorage.setItem('kuro-sky-dismissed', '1'); } catch (e) {}
+      if (typeof measure === 'function') measure(true);
+    });
+  }
+
   /* ---------- GitHub stars (badge on the nav circle) ---------- */
   function fmtCount(n) {
     if (typeof n !== 'number') return null;
@@ -175,6 +232,7 @@
   });
   var CAP_FOR_KEY = { Escape: '.kc4', Enter: '.kc3', F1: '.kc2', Fn: '.kc1' };
   window.addEventListener('keydown', function (e) {
+    if (document.querySelector('dialog[open]')) return;
     var sel = CAP_FOR_KEY[e.key];
     var cap = sel && $(sel);
     if (cap) flashCap(cap);
