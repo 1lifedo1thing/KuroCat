@@ -18,6 +18,7 @@
 #include "../../shared/GamepadTail.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
 #include "../../shared/BeagleAtlas.hpp"
+#include "../../shared/AssetDrop.hpp"
 
 enum class CatHitZone {
     None,
@@ -958,6 +959,75 @@ public:
         cairo_fill(cr);
         cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
         drawCenteredLabel(cr, buf, 9.5, "Sans", 180.0, 298.0);
+        cairo_restore(cr);
+    }
+
+    static void drawDropHoverOverlay(cairo_t* cr, const kuro_drop::DropHoverState& state) {
+        if (!state.active) return;
+        cairo_save(cr);
+
+        const bool isAccessory = (state.assetKind == kuro_drop::AssetKind::Accessory);
+        const bool isUnsupported = (state.assetKind == kuro_drop::AssetKind::Unsupported && !state.hasSupportedAsset);
+        const double ar = isUnsupported ? (148.0 / 255.0) : (isAccessory ? (20.0 / 255.0) : (245.0 / 255.0));
+        const double ag = isUnsupported ? (163.0 / 255.0) : (isAccessory ? (184.0 / 255.0) : (158.0 / 255.0));
+        const double ab = isUnsupported ? (184.0 / 255.0) : (isAccessory ? (166.0 / 255.0) : (11.0 / 255.0));
+
+        // Soft perimeter glow rim + rounded dashed border (keeps cat crisp & fast)
+        roundedRect(cr, 10.0, 10.0, 340.0, 300.0, 24.0);
+        cairo_set_source_rgba(cr, ar, ag, ab, isUnsupported ? 0.09 : 0.12);
+        cairo_set_line_width(cr, 8.0);
+        cairo_stroke_preserve(cr);
+
+        double dashes[2] = { 8.0, 6.0 };
+        cairo_set_dash(cr, dashes, 2, 0.0);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_source_rgba(cr, ar, ag, ab, isUnsupported ? 0.72 : 0.90);
+        cairo_set_line_width(cr, 2.2);
+        cairo_stroke(cr);
+        cairo_set_dash(cr, nullptr, 0, 0.0);
+
+        // Compact centered bottom pill badge
+        const char* baseTxt = kuro_i18n::tr("松手导入文件", "Drop to import", "Отпустите для импорта");
+        switch (state.assetKind) {
+            case kuro_drop::AssetKind::Plugin:
+                baseTxt = kuro_i18n::tr("松手安装插件", "Drop to install plugin", "Отпустите для установки плагина");
+                break;
+            case kuro_drop::AssetKind::Skin:
+                baseTxt = kuro_i18n::tr("松手更换猫咪皮肤", "Drop to apply cat skin", "Отпустите для смены скина");
+                break;
+            case kuro_drop::AssetKind::Keyboard:
+                baseTxt = kuro_i18n::tr("松手更换键盘皮肤", "Drop to apply keyboard", "Отпустите для смены клавиатуры");
+                break;
+            case kuro_drop::AssetKind::Accessory:
+                baseTxt = kuro_i18n::tr("配饰拖放即将支持", "Accessory drop coming soon", "Аксессуары скоро появятся");
+                break;
+            case kuro_drop::AssetKind::Unsupported:
+                baseTxt = state.hasSupportedAsset
+                    ? kuro_i18n::tr("松手导入文件", "Drop to import", "Отпустите для импорта")
+                    : kuro_i18n::tr("不支持的文件格式", "Unsupported file type", "Неподдерживаемый формат");
+                break;
+        }
+        std::string label(baseTxt);
+        if (state.fileCount > 1 && !isUnsupported) {
+            label += " \xC3\x97" + std::to_string(state.fileCount);
+        }
+
+        const double textW = measureLabel(cr, label, 10.0, "Sans").width;
+        const double pillW = std::clamp(textW + 24.0, 96.0, 324.0);
+        const double pillH = 22.0;
+        const double pillX = 180.0 - pillW * 0.5;
+        const double pillY = 294.0 - pillH;
+
+        roundedRect(cr, pillX, pillY, pillW, pillH, pillH * 0.5);
+        cairo_set_source_rgba(cr, 0.11, 0.12, 0.15, 0.88);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgba(cr, ar, ag, ab, 0.85);
+        cairo_set_line_width(cr, 1.2);
+        cairo_stroke(cr);
+
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
+        drawCenteredLabel(cr, label, 10.0, "Sans", 180.0, pillY + pillH * 0.5);
+
         cairo_restore(cr);
     }
 
@@ -8521,3 +8591,7 @@ private:
         }
     }
 };
+
+inline void drawDropHoverOverlay(cairo_t* cr, const kuro_drop::DropHoverState& state) {
+    CatRenderer::drawDropHoverOverlay(cr, state);
+}

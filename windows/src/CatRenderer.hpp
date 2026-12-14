@@ -22,6 +22,7 @@
 #include "../../shared/GamepadTail.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
 #include "../../shared/BeagleAtlas.hpp"
+#include "../../shared/AssetDrop.hpp"
 
 enum class CatHitZone {
     None,
@@ -1077,6 +1078,88 @@ public:
         SolidBrush spBg(Color(210, 30, 33, 41));
         g.FillPath(&spBg, &sp);
         g.DrawString(buf, -1, &spFont, RectF(pillX, 290.0f, pillW, 16.0f), &sf, &whiteBrush);
+    }
+
+    static void drawDropHoverOverlay(Gdiplus::Graphics& g, const kuro_drop::DropHoverState& state) {
+        if (!state.active) return;
+        using namespace Gdiplus;
+
+        GraphicsState st = g.Save();
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+
+        const bool isAccessory = (state.assetKind == kuro_drop::AssetKind::Accessory);
+        const bool isUnsupported = (state.assetKind == kuro_drop::AssetKind::Unsupported && !state.hasSupportedAsset);
+        const BYTE ar = isUnsupported ? 148 : (isAccessory ? 20 : 245);
+        const BYTE ag = isUnsupported ? 163 : (isAccessory ? 184 : 158);
+        const BYTE ab = isUnsupported ? 184 : (isAccessory ? 166 : 11);
+
+        GraphicsPath boxPath;
+        addRoundedRect(boxPath, 10.0f, 10.0f, 340.0f, 300.0f, 24.0f);
+
+        // Soft perimeter glow rim (keeps cat crisp & avoids full-canvas alpha fill)
+        Pen glowPen(Color(isUnsupported ? 22 : 30, ar, ag, ab), 8.0f);
+        g.DrawPath(&glowPen, &boxPath);
+
+        // Rounded dashed highlight border
+        Pen dashPen(Color(isUnsupported ? 184 : 230, ar, ag, ab), 2.2f);
+        dashPen.SetStartCap(LineCapRound);
+        dashPen.SetEndCap(LineCapRound);
+        REAL dashes[2] = { 3.6f, 2.7f };
+        dashPen.SetDashPattern(dashes, 2);
+        g.DrawPath(&dashPen, &boxPath);
+
+        // Compact centered bottom pill badge
+        const wchar_t* baseTxt = kuro_i18n::tr(L"松手导入文件", L"Drop to import", L"Отпустите для импорта");
+        switch (state.assetKind) {
+            case kuro_drop::AssetKind::Plugin:
+                baseTxt = kuro_i18n::tr(L"松手安装插件", L"Drop to install plugin", L"Отпустите для установки плагина");
+                break;
+            case kuro_drop::AssetKind::Skin:
+                baseTxt = kuro_i18n::tr(L"松手更换猫咪皮肤", L"Drop to apply cat skin", L"Отпустите для смены скина");
+                break;
+            case kuro_drop::AssetKind::Keyboard:
+                baseTxt = kuro_i18n::tr(L"松手更换键盘皮肤", L"Drop to apply keyboard", L"Отпустите для смены клавиатуры");
+                break;
+            case kuro_drop::AssetKind::Accessory:
+                baseTxt = kuro_i18n::tr(L"配饰拖放即将支持", L"Accessory drop coming soon", L"Аксессуары скоро появятся");
+                break;
+            case kuro_drop::AssetKind::Unsupported:
+                baseTxt = state.hasSupportedAsset
+                    ? kuro_i18n::tr(L"松手导入文件", L"Drop to import", L"Отпустите для импорта")
+                    : kuro_i18n::tr(L"不支持的文件格式", L"Unsupported file type", L"Неподдерживаемый формат");
+                break;
+        }
+        std::wstring label(baseTxt);
+        if (state.fileCount > 1 && !isUnsupported) {
+            label += L" \u00D7" + std::to_wstring(state.fileCount);
+        }
+
+        FontFamily ff(L"Segoe UI");
+        Font pillFont(&ff, 10.5f, FontStyleBold, UnitPixel);
+        StringFormat sf;
+        sf.SetAlignment(StringAlignmentCenter);
+        sf.SetLineAlignment(StringAlignmentCenter);
+        sf.SetFormatFlags(StringFormatFlagsNoWrap);
+        RectF meas;
+        g.MeasureString(label.c_str(), -1, &pillFont, PointF(0.0f, 0.0f), &meas);
+
+        const float pillW = std::clamp(meas.Width + 24.0f, 96.0f, 324.0f);
+        const float pillH = 22.0f;
+        const float pillX = 180.0f - pillW * 0.5f;
+        const float pillY = 294.0f - pillH;
+
+        GraphicsPath pillPath;
+        addRoundedRect(pillPath, pillX, pillY, pillW, pillH, pillH * 0.5f);
+        SolidBrush pillBg(Color(224, 28, 31, 38));
+        Pen pillBd(Color(218, ar, ag, ab), 1.2f);
+        g.FillPath(&pillBg, &pillPath);
+        g.DrawPath(&pillBd, &pillPath);
+
+        SolidBrush textBr(Color(255, 255, 255, 255));
+        g.DrawString(label.c_str(), -1, &pillFont, RectF(pillX + 6.0f, pillY, pillW - 12.0f, pillH), &sf, &textBr);
+
+        g.Restore(st);
     }
 
 private:
@@ -8314,3 +8397,7 @@ private:
         });
     }
 };
+
+inline void drawDropHoverOverlay(Gdiplus::Graphics& g, const kuro_drop::DropHoverState& state) {
+    CatRenderer::drawDropHoverOverlay(g, state);
+}
